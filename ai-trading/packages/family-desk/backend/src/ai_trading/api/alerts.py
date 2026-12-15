@@ -10,7 +10,7 @@ from pydantic import BaseModel
 from sqlalchemy import and_, case, select, update
 from sqlalchemy.orm import Session
 
-from ai_trading.api.auth import AuthedUser, get_current_user, get_session
+from ai_trading.api.auth import AuthedUser, SessionDep, get_current_user
 from ai_trading.api.schemas.alerts import AlertLogOut, AlertReadAllOut, LogStatus
 from ai_trading.db.models import Alert, Delivery, Strategy
 from ai_trading.mvp_stub import alerts as mvp_alerts
@@ -62,7 +62,7 @@ def list_alerts(
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     user: AuthedUser = Depends(get_current_user),
-    session: Session = Depends(get_session),
+    session: Session = SessionDep,
 ) -> list[AlertOut]:
     if stub_enabled():
         return [
@@ -89,9 +89,7 @@ def list_alerts(
 
 
 @router.post("/read-all", response_model=AlertReadAllOut)
-def mark_all_read(
-    user: AuthedUser = Depends(get_current_user), session: Session = Depends(get_session)
-) -> AlertReadAllOut:
+def mark_all_read(user: AuthedUser = Depends(get_current_user), session: Session = SessionDep) -> AlertReadAllOut:
     if stub_enabled():
         return AlertReadAllOut(**mvp_alerts.mark_all_read())
     result = session.execute(
@@ -102,9 +100,7 @@ def mark_all_read(
 
 
 @router.post("/{alert_id}/read", response_model=AlertOut)
-def mark_read(
-    alert_id: int, user: AuthedUser = Depends(get_current_user), session: Session = Depends(get_session)
-) -> AlertOut:
+def mark_read(alert_id: int, user: AuthedUser = Depends(get_current_user), session: Session = SessionDep) -> AlertOut:
     if stub_enabled():
         fixture = mvp_alerts.mark_read(alert_id)
         if fixture is not None:
@@ -136,7 +132,7 @@ def delivery_log(
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     user: AuthedUser = Depends(get_current_user),
-    session: Session = Depends(get_session),
+    session: Session = SessionDep,
 ) -> list[AlertLogOut]:
     if stub_enabled():
         return [

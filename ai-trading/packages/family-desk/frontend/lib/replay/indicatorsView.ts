@@ -6,8 +6,8 @@ import { buildChartSeries, type IndicatorId, type ServerSeries } from "../desk/w
 
 // The Practice replay's left rail (owner, 2026-11-01): the popular indicators at the bar the server has revealed so far. On the intraday
 // replay they are the server's own (`server`, ADR-0022): the number on the chart, in this rail and in the header comes from one payload. The
-// swing Daily view has no server rows, so its rail still reads `buildChartSeries` over the daily bars, as the live workspace does. Nothing is
-// read from the live Technicals endpoint: that describes today's market, not the replayed day.
+// replay always passes those rows. Only a call with no `server` computes from the bars with `buildChartSeries`, as the live workspace does (the
+// swing Daily view that once had no rows is gone, ADR-0025). Nothing is read from the live Technicals endpoint: that describes today's market, not the replayed day.
 
 const SET: ReadonlySet<IndicatorId> = new Set<IndicatorId>(["vwap", "ema9", "ema21", "rsi", "macd"]);
 
@@ -58,7 +58,7 @@ export function indicatorsFootnote(interval: string): string {
 /**
  * RSI (14) and MACD (12, 26, 9) first, then VWAP and the two EMAs against the last price. VWAP is intraday only, so the daily view
  * (`interval` "1d") leaves it out. A value that has not warmed up yet reads "—" and says so; nothing is filled in. `server` is the server's
- * rows laid on `bars` (`serverSeries`); left out, the values are computed from `bars` (the Daily view).
+ * rows laid on `bars` (`serverSeries`); left out, the values are computed from `bars` (no replay caller leaves it out).
  */
 export function indicatorGroups(bars: readonly ChartBar[], interval: string, server?: ServerSeries): IndicatorGroup[] {
   // With the server's rows nothing is computed from the bars, so they are not copied (6,000 objects a new bar, D-206).

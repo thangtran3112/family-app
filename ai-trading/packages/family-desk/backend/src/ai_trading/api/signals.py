@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ai_trading.alerts.describe import SignalKind, signal_kind
-from ai_trading.api.auth import AuthedUser, get_current_user, get_session
+from ai_trading.api.auth import AuthedUser, SessionDep, get_current_user
 from ai_trading.db.models import Signal, Strategy, StrategyVersion
 from ai_trading.mvp_stub import market as stub_market
 from ai_trading.mvp_stub import stub_enabled
@@ -42,7 +42,7 @@ def list_signals(
     limit: Annotated[int, Query(ge=1, le=_MAX_LIMIT)] = _DEFAULT_LIMIT,
     offset: Annotated[int, Query(ge=0)] = 0,
     user: AuthedUser = Depends(get_current_user),
-    session: Session = Depends(get_session),
+    session: Session = SessionDep,
 ) -> list[SignalOut]:
     if stub_enabled():
         return stub_market.signal_rows(symbol, since, limit, offset)

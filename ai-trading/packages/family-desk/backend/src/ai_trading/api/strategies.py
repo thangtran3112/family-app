@@ -16,7 +16,7 @@ from pydantic import BaseModel, ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ai_trading.api.auth import AuthedUser, get_current_user, get_session
+from ai_trading.api.auth import AuthedUser, SessionDep, get_current_user
 from ai_trading.contracts.strategy_spec_v1 import StrategySpecV1
 from ai_trading.core.evaluate import check
 from ai_trading.db.models import Strategy, StrategyVersion
@@ -79,16 +79,14 @@ def _version_out(row: StrategyVersion) -> StrategyVersionOut:
 
 
 @router.get("", response_model=list[StrategyOut])
-def list_strategies(
-    user: AuthedUser = Depends(get_current_user), session: Session = Depends(get_session)
-) -> list[StrategyOut]:
+def list_strategies(user: AuthedUser = Depends(get_current_user), session: Session = SessionDep) -> list[StrategyOut]:
     rows = session.execute(select(Strategy).where(Strategy.owner_user_id == user.id).order_by(Strategy.id)).scalars()
     return [_strategy_out(row) for row in rows]
 
 
 @router.post("", status_code=201, response_model=StrategyOut)
 def create_strategy(
-    body: StrategyCreate, user: AuthedUser = Depends(get_current_user), session: Session = Depends(get_session)
+    body: StrategyCreate, user: AuthedUser = Depends(get_current_user), session: Session = SessionDep
 ) -> StrategyOut:
     row = Strategy(owner_user_id=user.id, name=body.name, stage="draft", created_at=datetime.now(UTC))
     session.add(row)
@@ -99,7 +97,7 @@ def create_strategy(
 
 @router.get("/{strategy_id}/versions", response_model=list[StrategyVersionOut])
 def list_versions(
-    strategy_id: int, user: AuthedUser = Depends(get_current_user), session: Session = Depends(get_session)
+    strategy_id: int, user: AuthedUser = Depends(get_current_user), session: Session = SessionDep
 ) -> list[StrategyVersionOut]:
     strategy = _owned_strategy(session, strategy_id, user)
     rows = session.execute(
@@ -113,7 +111,7 @@ def create_version(
     strategy_id: int,
     body: StrategyVersionCreate,
     user: AuthedUser = Depends(get_current_user),
-    session: Session = Depends(get_session),
+    session: Session = SessionDep,
 ) -> StrategyVersionOut:
     strategy = _owned_strategy(session, strategy_id, user)
     try:
@@ -153,7 +151,7 @@ def update_stage(
     strategy_id: int,
     body: StageUpdate,
     user: AuthedUser = Depends(get_current_user),
-    session: Session = Depends(get_session),
+    session: Session = SessionDep,
 ) -> StrategyOut:
     strategy = _owned_strategy(session, strategy_id, user)
     try:

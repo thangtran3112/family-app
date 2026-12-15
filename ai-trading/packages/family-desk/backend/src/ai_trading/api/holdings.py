@@ -11,7 +11,7 @@ from ai_trading_common.registry import DataSources
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from sqlalchemy.orm import Session, sessionmaker
 
-from ai_trading.api.auth import AuthedUser, get_current_user, get_data_sources, get_session
+from ai_trading.api.auth import AuthedUser, SessionDep, get_current_user, get_data_sources
 from ai_trading.api.schemas.fundamental import AccountOut, AccountPatch, HoldingsOut, ImportOut, LotsOut
 from ai_trading.covered_calls import service as covered_calls
 from ai_trading.fundamental.sources import fundamental_sources
@@ -33,7 +33,7 @@ def get_session_factory(request: Request) -> sessionmaker[Session] | None:
 def list_holdings(
     account_id: int | None = None,
     user: AuthedUser = Depends(get_current_user),
-    session: Session = Depends(get_session),
+    session: Session = SessionDep,
     sources: DataSources = Depends(get_data_sources),
 ) -> dict[str, Any]:
     """Import state, accounts, totals, one row per held symbol and the option lots."""
@@ -46,7 +46,7 @@ def list_holdings(
 def list_lots(
     symbol: str,
     user: AuthedUser = Depends(get_current_user),
-    session: Session = Depends(get_session),
+    session: Session = SessionDep,
     sources: DataSources = Depends(get_data_sources),
 ) -> dict[str, Any]:
     """The tax lots and the open short calls of one symbol."""
@@ -72,7 +72,7 @@ def list_lots(
 def run_import(
     background: BackgroundTasks,
     user: AuthedUser = Depends(get_current_user),
-    session: Session = Depends(get_session),
+    session: Session = SessionDep,
     factory: sessionmaker[Session] | None = Depends(get_session_factory),
 ) -> dict[str, Any]:
     """Start the Flex import and answer 202 with the running state; the statement is fetched and stored in the
@@ -97,7 +97,7 @@ def patch_account(
     account_id: int,
     body: AccountPatch,
     user: AuthedUser = Depends(get_current_user),
-    session: Session = Depends(get_session),
+    session: Session = SessionDep,
 ) -> dict[str, Any]:
     """Name an account and say what kind it is."""
     if body.label is None and body.type is None:

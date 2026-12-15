@@ -28,7 +28,7 @@ from sqlalchemy.orm import Session
 from ai_trading.alerts.describe import signal_kind
 from ai_trading.alerts.runtime import alert_state
 from ai_trading.alerts.universe import watchlist_symbols
-from ai_trading.api.auth import AuthedUser, get_current_user, get_data_sources, get_session
+from ai_trading.api.auth import AuthedUser, SessionDep, get_current_user, get_data_sources
 from ai_trading.api.schemas.common import Stamp
 from ai_trading.api.schemas.fundamental import DashboardFundamentalOut
 from ai_trading.api.schemas.platform import (
@@ -234,7 +234,7 @@ def dashboard(
     request: Request,
     watchlist_id: int = Query(default=1),
     user: AuthedUser = Depends(get_current_user),
-    session: Session = Depends(get_session),
+    session: Session = SessionDep,
     data_sources: DataSources = Depends(get_data_sources),
 ) -> DashboardOut | dict[str, Any]:
     if stub_enabled():
