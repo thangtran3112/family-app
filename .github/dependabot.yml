@@ -19,6 +19,10 @@ updates:
       # Dependabot would move the pin to the fork's stale main and drop every patch.
       # Upstream updates go through the sync-vibe-trading skill instead.
       - dependency-name: "ai-trading/packages/vibe-trading"
+      # TradingAgents v0.7.x is a TypeScript rewrite (no Dockerfile, no Python package): the
+      # family wrapper in deploy/upstream/ cannot build it. Pinned at 1394a3f until the wrapper
+      # is ported (ai-trading/.claude/rules/upstream-apps.md).
+      - dependency-name: "ai-trading/packages/trading-agents"
 
   # 02t market-data bridge (Go module, including the pinned protoc plugins). One grouped
   # weekly pull request keeps the traffic small.
