@@ -161,6 +161,7 @@ function ReplayLoaded({ api, session, view }: { api: ReplaySessionApi; session: 
    * leaves the ticket's own draft as she had it. Resolves true when the server took it.
    */
   const submitTicket = (chosen: "buy" | "sell", chartDraft?: TicketDraft): Promise<boolean> => {
+    if (placing) return Promise.resolve(false); // one order at a time: a second click while the first is on its way is not a second order
     const draft = chartDraft ?? { ...ticket, side: chosen };
     const built = buildTicket(draft);
     const tooBig = built.ok ? buyingPowerMessage(draft, powerBasis) : null;
@@ -191,7 +192,8 @@ function ReplayLoaded({ api, session, view }: { api: ReplaySessionApi; session: 
       void submitTicket(kind === "long_entry" ? "buy" : "sell");
       return;
     }
-    void api.mark(kind, {});
+    setPlacing(true);
+    void api.mark(kind, {}).finally(() => setPlacing(false));
   };
   /**
    * The Buy, Sell and Close position buttons (there are no keys). Buy and Sell send the ticket as it stands and the server nets it
@@ -199,6 +201,7 @@ function ReplayLoaded({ api, session, view }: { api: ReplaySessionApi; session: 
    * is closed; this says so instead of marking anyway.
    */
   const order = (choice: "buy" | "sell" | "close") => {
+    if (placing) return;
     if (locked || behind) {
       api.notify("info", locked ? (threadId !== null ? PRACTICE_COPY.markThreadClosed : PRACTICE_COPY.markEnded) : practiceText("laneMarkBehind", { symbol: spec.symbol }));
       return;
@@ -287,9 +290,9 @@ function ReplayLoaded({ api, session, view }: { api: ReplaySessionApi; session: 
   const quick = band === "1180" ? (
     <span className={styles.quick} role="group" aria-label="Practice buttons">
       {/* Over the buying power the button is off and says why in its title (its accessible description); the sentence itself shows once, in the Practice column (D-214). */}
-      <Button variant="up" size="md" disabled={locked || behind || power.buy !== null} title={power.buy ?? undefined} onClick={() => order("buy")}>Buy</Button>
-      <Button variant="down" size="md" disabled={locked || behind || power.sell !== null} title={power.sell ?? undefined} onClick={() => order("sell")}>Sell</Button>
-      <Button size="md" disabled={locked || behind || side === "flat"} onClick={() => order("close")}>Close position</Button>
+      <Button variant="up" size="md" disabled={locked || behind || placing || power.buy !== null} title={power.buy ?? undefined} onClick={() => order("buy")}>Buy</Button>
+      <Button variant="down" size="md" disabled={locked || behind || placing || power.sell !== null} title={power.sell ?? undefined} onClick={() => order("sell")}>Sell</Button>
+      <Button size="md" disabled={locked || behind || placing || side === "flat"} onClick={() => order("close")}>Close position</Button>
     </span>
   ) : null;
 
