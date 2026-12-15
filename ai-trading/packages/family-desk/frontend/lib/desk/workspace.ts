@@ -276,6 +276,15 @@ export function legendModel(
   };
 }
 
+/**
+ * What a pane's line shows in the legend: its value at the crosshair's bar, read the way the pane's crosshair dot is (`MarketChart` keys a pane series
+ * `pane:line`), so the two agree; the newest value with the cursor off the chart. A bar with no value shows none, as an overlay's does.
+ */
+export function paneLegendValue(paneId: string, line: { id: string; values: Array<number | null> } | undefined, crosshair: CrosshairPoint | null): number | null {
+  if (!line) return null;
+  return crosshair ? (crosshair.values[`${paneId}:${line.id}`] ?? null) : currentValue(line.values);
+}
+
 export type PriceSummary = { last: number | null; change: number | null; changePct: number | null };
 
 /** Header numbers: the live quote when there is one, else the last bar; change against the prior close. */
