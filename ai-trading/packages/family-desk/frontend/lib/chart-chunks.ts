@@ -149,13 +149,22 @@ export class ChunkedSeries<P extends { time: Time }> {
 
   /**
    * Shows the runs that hold a time from `from` to `to` (time keys) and hides the others, except the newest run, which stays shown: its price tag and last-price line
-   * are the chart's whatever part is in view. A hidden run keeps its data; it draws again, and rebuilds once, when the view reaches it.
+   * are the chart's whatever part is in view. A hidden run keeps its data; it draws again, and rebuilds once, when the view reaches it. `from` is the view's own first bar:
+   * a shown run that lies wholly left of the view has no first value there, which the library's histogram hit test asserts on.
    */
   cull(from: number, to: number): void {
     const last = this.runs.length - 1;
+    let crosshairCleared = false;
     this.runs.forEach((run, index) => {
       const wanted = index === last || (run.first <= to && run.last >= from);
       if (run.visible === wanted) return;
+      // Every `applyOptions` of a series makes the library move its crosshair again, and that hit-tests every shown series against the view as it was drawn last. A histogram run
+      // that the view has just moved past (a jump, a fling) has no first value in the new view yet still holds its old drawing: the library asserts on it ("Value is null"). The
+      // crosshair goes before the first change and comes back with the next mouse move; with no crosshair there is nothing to hit-test.
+      if (!crosshairCleared) {
+        this.chart.clearCrosshairPosition();
+        crosshairCleared = true;
+      }
       run.series.applyOptions({ visible: wanted });
       run.visible = wanted;
     });

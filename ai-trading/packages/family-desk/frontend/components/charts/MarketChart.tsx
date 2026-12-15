@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useEffect, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { chartPalette } from "@/lib/desk/chartPalette";
 import { ChunkedSeries, nextTask, runInSlices } from "@/lib/chart-chunks";
 import type {
@@ -153,7 +153,7 @@ const FOLLOW_VISIBLE_BARS = 90;
 const FOLLOW_RIGHT_PAD = 10;
 /** The "Latest" button's distance from the price axis and the time axis. */
 const LATEST_GAP_PX = 8;
-/** Bars beyond each edge of the view whose runs stay shown, so a scroll finds them drawn. */
+/** Bars beyond the right edge of the view whose runs stay shown, so a scroll toward newer bars finds them drawn. There is none on the left: a shown run wholly left of the view has no first value, and the library's histogram hit test asserts on that ("Value is null") whenever a view that has just moved on is hit-tested before it is drawn. */
 const CULL_MARGIN_BARS = 100;
 /** The first data of a series longer than this is fed in slices (below), not in the one task that mounts the chart. A short chart is fed at once, as before. */
 const SLICE_FROM_BARS = 500;
@@ -182,6 +182,10 @@ function layoutPanes(chart: IChartApi, panes: MarketChartPane[]): number[] {
   heights.forEach((height, index) => apis[index]?.setStretchFactor(height));
   return panes.map((_, index) => heights.slice(0, index + 1).reduce((sum, height) => sum + height, 0));
 }
+
+/** The "Latest" button sits above the first indicator pane, not on the time axis under the lowest one, where it would cover that pane's axis tags: it rests on that pane's top edge, whatever the pane's height. With no indicator pane (or before the layout has told where it is) it sits above the time axis. */
+const latestStyle = (at: { right: number; bottom: number }, paneTop: number | undefined): CSSProperties =>
+  paneTop === undefined ? { right: at.right, bottom: at.bottom } : { right: at.right, top: paneTop - LATEST_GAP_PX, transform: "translateY(-100%)" };
 
 const sameTops = (a: number[], b: number[]) => a.length === b.length && a.every((top, index) => Math.round(top) === Math.round(b[index]!));
 
@@ -623,7 +627,7 @@ export function MarketChart({
       const cullBounds = (range: { from: number; to: number } | null): [number, number] =>
         range === null || bars.length === 0
           ? [Number.NEGATIVE_INFINITY, Number.POSITIVE_INFINITY]
-          : [keyAt(Math.floor(range.from) - CULL_MARGIN_BARS), keyAt(Math.ceil(range.to) + CULL_MARGIN_BARS)];
+          : [keyAt(Math.ceil(range.from)), keyAt(Math.ceil(range.to) + CULL_MARGIN_BARS)];
       const cullTo = (range: { from: number; to: number } | null) => {
         const groups = [main.current, volumeSeries.current, shadeSeries.current, ...[...overlaySeries.current.values()].map(({ series }) => series)];
         for (const group of groups) group?.cull(...cullBounds(range));
@@ -1092,13 +1096,13 @@ export function MarketChart({
         {overlays.map((overlay) => <span key={overlay.id}><i style={{ backgroundColor: overlay.color }} />{overlay.label}</span>)}
         {panes.map((pane) => <span key={pane.id}><strong>{pane.label}</strong> · {pane.series.map(({ label }) => label).join(" · ")}</span>)}
       </div>}
-      <div ref={canvasWrap} tabIndex={-1} className={styles.canvasWrap} style={height === "fill" ? { flex: "1 1 0", minHeight: 0 } : { height }}>
+      <div ref={canvasWrap} tabIndex={-1} className={styles.canvasWrap} data-pane-tops={paneTops.map(Math.round).join(",")} style={height === "fill" ? { flex: "1 1 0", minHeight: 0 } : { height }}>
         <div ref={container} className={styles.canvas} aria-hidden="true" />
         {paneLegends?.map((node, index) => paneTops[index] === undefined ? null : (
           <div key={panes[index]?.id ?? index} className={styles.paneLegend} style={{ top: paneTops[index] + 4 }}>{node}</div>
         ))}
         {latest !== null && (
-          <Button size="sm" className={styles.latest} style={{ right: latest.right, bottom: latest.bottom }} onClick={goLatest}>Latest</Button>
+          <Button size="sm" className={styles.latest} style={latestStyle(latest, panes.length > 0 ? paneTops[0] : undefined)} onClick={goLatest}>Latest</Button>
         )}
         {bars.length === 0 && <p className={styles.empty} role="status">No closed bars available for this symbol and timeframe.</p>}
         {levelTips && tip && <div className={styles.levelTip} role="tooltip" style={{ left: tip.x + 12, top: Math.max(0, tip.y - 32) }}>{tip.text}</div>}

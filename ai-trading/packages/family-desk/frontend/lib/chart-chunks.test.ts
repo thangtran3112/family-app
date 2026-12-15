@@ -7,6 +7,7 @@ import { ChunkedSeries, runInSlices } from "./chart-chunks.ts";
 // the library's `update` does) and remembers the options it was given.
 type Point = { time: UTCTimestamp; value?: number };
 const at = (time: number) => time as UTCTimestamp;
+const events: string[] = [];
 class FakeSeries {
   points: Point[] = [];
   options: Record<string, unknown> = {};
@@ -20,12 +21,16 @@ class FakeSeries {
     else this.points.push(point);
   }
   applyOptions(options: Record<string, unknown>) {
+    if ("visible" in options) events.push("visible");
     Object.assign(this.options, options);
   }
 }
 class FakeChart {
   added: FakeSeries[] = [];
   removed: FakeSeries[] = [];
+  clearCrosshairPosition() {
+    events.push("clear");
+  }
   removeSeries(series: FakeSeries) {
     this.removed.push(series);
   }
@@ -154,6 +159,19 @@ test("cull hides the older runs that lie outside the view and keeps the newest s
   const calls = chart.added.map((series) => series.options.visible);
   group.cull(30, 40);
   assert.deepEqual(chart.added.map((series) => series.options.visible), calls, "no change, no call");
+});
+
+// The library's histogram hit test asserts ("Value is null") on a shown run that the view has moved wholly past while its drawing is still the old one, and every
+// `applyOptions` of a series hit-tests: the crosshair is taken away before the first run is hidden or shown, once per cull, and not at all when nothing changes.
+test("cull takes the crosshair away once, before the first run it changes, and not when no run changes", () => {
+  const { group } = make(false);
+  group.setData(points(23));
+  events.length = 0;
+  group.cull(16, 23);
+  assert.deepEqual(events, ["clear", "visible", "visible", "visible"], "three runs go; the crosshair went first, once");
+  events.length = 0;
+  group.cull(16, 23);
+  assert.deepEqual(events, [], "nothing to change, so the crosshair stays");
 });
 
 test("runInSlices without a schedule runs every step now, as one function would", () => {
