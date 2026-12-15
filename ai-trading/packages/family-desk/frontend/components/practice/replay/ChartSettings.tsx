@@ -9,12 +9,15 @@ import { useDismiss } from "@/lib/desk/useDismiss";
 import {
   CHART_TYPES,
   CHART_TYPE_LABELS,
+  MAX_PANES,
+  canShowPane,
   defaultChartPrefs,
   setChartType,
   togglePref,
   type ChartPrefs,
   type LevelId,
   type OverlayId,
+  type PaneId,
 } from "@/lib/replay/chartPrefs";
 import styles from "./replay.module.css";
 
@@ -22,7 +25,17 @@ const OVERLAY_ROWS: ReadonlyArray<{ id: OverlayId; label: string; color: string;
   { id: "vwap", label: "VWAP", color: OVERLAY_LOOK.vwap.color },
   { id: "ema9", label: "EMA 9", color: OVERLAY_LOOK.ema9.color },
   { id: "ema21", label: "EMA 21", color: OVERLAY_LOOK.ema21.color, dashed: true },
+  { id: "sma50", label: "SMA 50", color: OVERLAY_LOOK.sma50.color },
+  { id: "sma200", label: "SMA 200", color: OVERLAY_LOOK.sma200.color, dashed: true },
+  { id: "boll", label: "Bollinger Bands (20, 2)", color: OVERLAY_LOOK.boll.color },
   { id: "volume", label: "Volume", color: chartPalette.upHalf },
+];
+
+const PANE_ROWS: ReadonlyArray<{ id: PaneId; label: string }> = [
+  { id: "rsi", label: "RSI (14)" },
+  { id: "macd", label: "MACD (12, 26, 9)" },
+  { id: "stoch", label: "Stochastic (14, 3, 3)" },
+  { id: "atr", label: "ATR (14)" },
 ];
 
 const LEVEL_ROWS: ReadonlyArray<{ id: LevelId; label: string }> = [
@@ -48,6 +61,7 @@ export function ChartSettings({ open, onOpenChange, prefs, onChange }: ChartSett
   const button = useRef<HTMLButtonElement>(null);
   const popover = useRef<HTMLDivElement>(null);
   const popoverId = useId();
+  const paneNoteId = useId();
 
   const close = (refocus: boolean) => {
     onOpenChange(false);
@@ -102,6 +116,16 @@ export function ChartSettings({ open, onOpenChange, prefs, onChange }: ChartSett
                 <span>{row.label}</span>
               </label>
             ))}
+          </fieldset>
+          <fieldset className={styles.setGroup} aria-describedby={paneNoteId}>
+            <legend>Panes</legend>
+            {PANE_ROWS.map((row) => (
+              <label key={row.id} className={styles.toggle}>
+                <input type="checkbox" checked={prefs.on[row.id]} disabled={!prefs.on[row.id] && !canShowPane(prefs)} onChange={() => onChange(togglePref(prefs, row.id))} />
+                <span>{row.label}</span>
+              </label>
+            ))}
+            <p id={paneNoteId} className={styles.footnote}>Up to {MAX_PANES} panes at once.</p>
           </fieldset>
           <fieldset className={styles.setGroup}>
             <legend>Levels</legend>

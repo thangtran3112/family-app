@@ -34,7 +34,7 @@ from typing import Any
 
 import pandas as pd
 from ai_trading_common.errors import ProviderError
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -73,7 +73,6 @@ def _threads() -> Any:
     from ai_trading.replay import threads
 
     return threads
-
 
 
 def _clock() -> Any:
@@ -291,6 +290,13 @@ def _lock_and_settle(db: Session, svc: Services, user_id: int, session_id: int) 
     if thread is not None:
         _clock().settle(db, svc, thread)
     return thread
+
+
+def _refuse_closed(thread: PracticeThread | None) -> None:
+    """The one check for a write to the book (a mark, an order, an undo): a closed thread keeps its positions as they
+    were at the close and takes no more of them (ADR-0025 P1). Reads of the closed thread still work."""
+    if thread is not None and thread.status == "closed":
+        raise ReplayProblem("This thread is closed · it takes no marks or orders", path="kind", status=409)
 
 
 def settle_thread(db: Session, svc: Services, thread_id: int | None) -> None:
@@ -766,6 +772,21 @@ def session_out(ctx: Ctx) -> dict[str, Any]:
 # -- create --------------------------------------------------------------------------------------------------
 
 
+def _next_attempt(db: Session, user_id: int, symbol: str, day: date) -> int:
+    """The attempt number of a new lane on this name and data day, counted across every thread of the owner. The owner's
+    advisory lock (held to the transaction's end, like the thread-cap lock) keeps two threads of one owner from both
+    counting N and inserting N+1; the caller's insert runs inside that lock."""
+    db.execute(text("select pg_advisory_xact_lock(hashtext(:key))"), {"key": f"replay-lane-attempt:{user_id}"})
+    return (
+        db.execute(
+            select(func.coalesce(func.max(ReplaySession.attempt), 0)).where(
+                ReplaySession.owner_user_id == user_id, ReplaySession.symbol == symbol, ReplaySession.day == day
+            )
+        ).scalar_one()
+        + 1
+    )
+
+
 def open_lane(
     db: Session,
     user_id: int,
@@ -813,14 +834,7 @@ def open_lane(
         except ProviderError as exc:  # a tape outage must not block the chart; prints retry on advance
             log.warning("tape probe failed for %s %s: %s", symbol, day, exc)
             feed = "sip"
-    attempt = (
-        db.execute(
-            select(func.coalesce(func.max(ReplaySession.attempt), 0)).where(
-                ReplaySession.owner_user_id == user_id, ReplaySession.symbol == symbol, ReplaySession.day == day
-            )
-        ).scalar_one()
-        + 1
-    )
+    attempt = _next_attempt(db, user_id, symbol, day)
     # Opened mid-way: the lane starts at the thread's time, so a would-fire signal that fired before it never reached
     # her on this name. The signal list keeps it (the chart shows it as history); the journal does not score it.
     joined = min(clock, end)
@@ -851,13 +865,15 @@ def open_lane(
     db.add(row)
     try:
         db.flush()
-    except IntegrityError:  # a concurrent open of the same lane: that one
+    except IntegrityError:
         db.rollback()
         found = db.execute(
             select(ReplaySession).where(
                 ReplaySession.thread_id == thread.id, ReplaySession.symbol == symbol, ReplaySession.status == "active"
             )
-        ).scalar_one()
+        ).scalar_one_or_none()
+        if found is None:  # no lane of this thread: the conflict is another row's, so it is re-raised, not hidden
+            raise
         return found
     return row
 
@@ -866,13 +882,13 @@ def open_lane(
 
 
 def next_bar_boundary(after: pd.Timestamp, minutes: int) -> pd.Timestamp:
-    """The next display-bar close strictly after `after`: wall-clock multiples of the interval (04:00 and 09:30
-    are multiples of 15 minutes, so every phase bin lines up with them)."""
-    local = after.tz_convert(ET)
-    since_midnight = local.hour * 60 + local.minute + local.second / 60 + local.microsecond / 6e7
-    nxt = (int(since_midnight // minutes) + 1) * minutes
-    midnight = local.normalize()
-    return (midnight + pd.Timedelta(minutes=nxt)).tz_convert("UTC")
+    """The next display-bar close strictly after `after`: multiples of the interval counted from ET midnight in elapsed
+    time (04:00 and 09:30 are multiples of 15 minutes, so every phase bin lines up with them). Elapsed time, not the
+    wall clock: a daylight-saving Sunday is 23 or 25 hours long, and the wall clock would land an hour off."""
+    midnight = after.tz_convert(ET).normalize().tz_convert("UTC")
+    step = minutes * 60
+    elapsed = (after - midnight).total_seconds()
+    return midnight + pd.Timedelta(seconds=(int(elapsed // step) + 1) * step)
 
 
 def _prints_block(
@@ -1105,7 +1121,8 @@ def place_mark(db: Session, user_id: int, session_id: int, svc: Services, body: 
     """Stamp a practice mark at the playhead. State rules answer 422 with `path: "kind"` or `"stopPrice"`. An entry
     needs no stop: the thread's "stop on every entry" plan is scored, never a reason to refuse. A Buy or Sell is a fill
     against the name's position (adds, sells part, or flips); only the shares it opens must fit the cash."""
-    _lock_and_settle(db, svc, user_id, session_id)  # the thread row first, then the lane row: one lock order
+    thread = _lock_and_settle(db, svc, user_id, session_id)  # the thread row first, then the lane row: one lock order
+    _refuse_closed(thread)
     row = get_row(db, user_id, session_id, lock=True)
     if row.status != "active":
         raise ReplayProblem("This session is over · its thread no longer takes marks", path="kind")
@@ -1249,7 +1266,8 @@ def place_order(db: Session, user_id: int, session_id: int, svc: Services, body:
     clock to cross it. An order against an open position that is on the other side and no larger than it is
     reduce-only (derived, no toggle). State rules answer 422 with a path (`limitPrice`, `stopPrice`, `shares`, `kind`).
     Affordability is checked now and again at the fill."""
-    _lock_and_settle(db, svc, user_id, session_id)
+    thread = _lock_and_settle(db, svc, user_id, session_id)
+    _refuse_closed(thread)
     row = get_row(db, user_id, session_id, lock=True)
     if row.status != "active":
         raise ReplayProblem("This session is over · its thread no longer takes orders", path="kind")
@@ -1326,6 +1344,7 @@ def cancel_order(db: Session, user_id: int, session_id: int, order_id: int, svc:
     """Cancel a working order. 404 for an unknown order, 409 for one that is no longer working."""
     get_row(db, user_id, session_id)  # 404 before any lock for a stranger
     thread = _lock_thread(db, session_id)
+    _refuse_closed(thread)
     row = get_row(db, user_id, session_id, lock=True)
     orders = [dict(o) for o in row.orders or []]
     target = next((o for o in orders if o["id"] == order_id), None)
@@ -1453,6 +1472,7 @@ def undo_mark(db: Session, user_id: int, session_id: int, mark_id: int, svc: Ser
     """Remove the last mark, only while the playhead has not moved since it was placed (else 409)."""
     get_row(db, user_id, session_id)  # 404 before any lock for a stranger
     thread = _lock_thread(db, session_id)  # the lock order: thread, lane
+    _refuse_closed(thread)
     row = get_row(db, user_id, session_id, lock=True)
     ctx = context(db, svc, row)
     target = next((m for m in ctx.marks if m.id == mark_id), None)

@@ -239,7 +239,7 @@ test.describe("Practice replay chart: full screen and settings", () => {
   });
 
   test("a stored value that is broken falls back to the default chart instead of breaking it", async ({ page }) => {
-    await page.evaluate((key) => localStorage.setItem(key, '{"v":1,"type":"zigzag","on":{"vwap":"no","ema21":false}}'), STORE_KEY);
+    await page.evaluate((key) => localStorage.setItem(key, '{"v":2,"type":"zigzag","on":{"vwap":"no","ema21":false}}'), STORE_KEY);
     await page.reload();
     await expect(page.getByRole("heading", { name: "TSLA", level: 1 })).toBeVisible();
     await expect(legendButton(page, "VWAP")).toHaveAttribute("aria-pressed", "true");

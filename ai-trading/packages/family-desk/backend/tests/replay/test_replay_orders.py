@@ -8,6 +8,7 @@ from ai_trading.replay.orders import OrderProblem, check_new, first_fill, market
 
 T0 = pd.Timestamp("2026-10-27T14:00:00Z")  # the order is placed at 14:00; the first eligible bar opens at 14:00
 MIN = pd.Timedelta(minutes=1)
+SEC = pd.Timedelta(seconds=1)
 
 
 def bars(*rows: tuple[float, float, float, float]) -> pd.DataFrame:
@@ -16,11 +17,11 @@ def bars(*rows: tuple[float, float, float, float]) -> pd.DataFrame:
     return pd.DataFrame(rows, index=index, columns=["open", "high", "low", "close"])
 
 
-def fill(side, type_, *, limit=None, trigger=None, triggered_at=None, frame, since=T0, target=None):
+def fill(side, type_, *, limit=None, trigger=None, triggered_at=None, frame, since=T0, target=None, placed_at=T0):
     target = target if target is not None else frame.index[-1] + MIN
     return first_fill(
         side=side, type_=type_, limit=limit, trigger=trigger, triggered_at=triggered_at, bars_1m=frame,
-        since=since, target=target,
+        since=since, target=target, placed_at=placed_at,
     )  # fmt: skip
 
 
@@ -115,6 +116,33 @@ def test_bars_that_close_after_the_target_are_never_read():
 def test_bars_that_closed_before_the_order_was_placed_are_never_read():
     frame = bars((10.0, 10.0, 9.0, 9.1), (10.0, 10.1, 9.9, 10.0))  # bar 0 reached 9.5, but it closed at 14:01
     assert fill("long", "limit", limit=9.5, frame=frame, since=T0 + MIN)[0] is None
+
+
+def test_the_bar_an_order_was_placed_inside_is_never_read():
+    frame = bars((100.0, 100.2, 99.0, 100.0))  # the 14:00 bar's low printed at 14:00:10, before the 14:00:30 order
+    placed = T0 + 30 * SEC
+    assert fill("long", "limit", limit=99.5, frame=frame, since=placed, placed_at=placed, target=T0 + 5 * MIN) == (
+        None,
+        None,
+    )
+
+
+def test_a_clock_that_stopped_mid_bar_still_reads_that_bar_for_an_order_placed_before_it():
+    frame = bars((100.0, 100.2, 99.0, 100.0))  # the order was placed at 14:00:00; the clock stood at 14:00:40
+    got, _ = fill("long", "limit", limit=99.5, frame=frame, since=T0 + 40 * SEC, target=T0 + 2 * MIN)
+    assert (got.price, got.at) == (99.5, T0 + MIN)
+
+
+def test_an_order_placed_on_a_minute_boundary_fills_on_the_bar_that_opens_at_it():
+    frame = bars((100.0, 100.2, 99.0, 100.0), (100.0, 100.1, 99.8, 100.0))
+    got, _ = fill("long", "limit", limit=99.5, frame=frame, since=T0)
+    assert (got.price, got.at) == (99.5, T0 + MIN)
+
+
+def test_an_order_placed_mid_minute_fills_on_the_next_whole_bar():
+    frame = bars((100.0, 100.2, 99.0, 100.0), (100.0, 100.1, 99.2, 100.0))
+    got, _ = fill("long", "limit", limit=99.5, frame=frame, since=T0 + 30 * SEC, placed_at=T0 + 30 * SEC)
+    assert (got.price, got.at) == (99.5, T0 + 2 * MIN)
 
 
 # -- validation -------------------------------------------------------------------------------------------------
