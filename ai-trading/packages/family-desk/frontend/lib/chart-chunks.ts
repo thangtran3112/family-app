@@ -50,16 +50,19 @@ export class ChunkedSeries<P extends { time: Time }> {
   private readonly create: () => LibSeries;
   private readonly join: boolean;
   private readonly size: number;
+  private readonly onCrosshairCleared: (() => void) | undefined;
 
   /**
    * `create` adds one library series to the chart, with the options the series starts with. `join` repeats the last point of a run as the first of the
-   * next, so a line is not broken between two runs. `pill` is the tag and last-price line the newest run starts with.
+   * next, so a line is not broken between two runs. `pill` is the tag and last-price line the newest run starts with. `onCrosshairCleared` is told whenever `cull` takes the
+   * crosshair away (the library says nothing then, as it does when the pointer leaves), so what the app shows for the crosshair can go with it.
    */
-  constructor(chart: IChartApi, create: () => LibSeries, join: boolean, pill: Partial<Pill> = {}, size = CHUNK_BARS) {
+  constructor(chart: IChartApi, create: () => LibSeries, join: boolean, pill: Partial<Pill> = {}, size = CHUNK_BARS, onCrosshairCleared?: () => void) {
     this.chart = chart;
     this.create = create;
     this.join = join;
     this.size = size;
+    this.onCrosshairCleared = onCrosshairCleared;
     this.pill = { lastValueVisible: pill.lastValueVisible ?? true, priceLineVisible: pill.priceLineVisible ?? true };
     this.addRun();
   }
@@ -149,13 +152,23 @@ export class ChunkedSeries<P extends { time: Time }> {
 
   /**
    * Shows the runs that hold a time from `from` to `to` (time keys) and hides the others, except the newest run, which stays shown: its price tag and last-price line
-   * are the chart's whatever part is in view. A hidden run keeps its data; it draws again, and rebuilds once, when the view reaches it.
+   * are the chart's whatever part is in view. A hidden run keeps its data; it draws again, and rebuilds once, when the view reaches it. `from` is the view's own first bar:
+   * a shown run that lies wholly left of the view has no first value there, which the library's histogram hit test asserts on.
    */
   cull(from: number, to: number): void {
     const last = this.runs.length - 1;
+    let crosshairCleared = false;
     this.runs.forEach((run, index) => {
       const wanted = index === last || (run.first <= to && run.last >= from);
       if (run.visible === wanted) return;
+      // Every `applyOptions` of a series makes the library move its crosshair again, and that hit-tests every shown series against the view as it was drawn last. A histogram run
+      // that the view has just moved past (a jump, a fling) has no first value in the new view yet still holds its old drawing: the library asserts on it ("Value is null"). The
+      // crosshair goes before the first change and comes back with the next mouse move; with no crosshair there is nothing to hit-test.
+      if (!crosshairCleared) {
+        this.chart.clearCrosshairPosition();
+        this.onCrosshairCleared?.();
+        crosshairCleared = true;
+      }
       run.series.applyOptions({ visible: wanted });
       run.visible = wanted;
     });
