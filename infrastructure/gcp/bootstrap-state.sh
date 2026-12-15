@@ -36,7 +36,7 @@ done
 
 # Controller ruling (ai-trading/AGENTS.md): outside GitHub Actions,
 # CLOUDSDK_ACTIVE_CONFIG_NAME must be exactly "personal" -- the operator
-# machine's default config ("chartflow") is a different (work) account,
+# machine's default config is a different (work) account,
 # and any other explicit value is just as wrong a target as the default.
 if [[ "${GITHUB_ACTIONS:-}" != "true" && "${CLOUDSDK_ACTIVE_CONFIG_NAME:-}" != "personal" ]]; then
   echo "CLOUDSDK_ACTIVE_CONFIG_NAME must be set to 'personal' outside GitHub Actions" >&2
