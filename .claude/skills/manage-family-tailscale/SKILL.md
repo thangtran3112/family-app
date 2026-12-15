@@ -89,7 +89,7 @@ Switch, in this order, and switch back when done:
 ts-switch                       # list the signed-in tailnets; shows the active one
 ts-switch family                # the owner's personal tailnet (the one this repo uses)
 ssh <host>                      # MagicDNS name; the host is tag:family-host
-ts-switch chartflow             # back to the other tailnet when finished
+ts-switch <other-tailnet>       # back to the other tailnet when finished
 ```
 
 `ts-switch` is a shell function in the owner's `~/.zshrc`: it picks the profile by account, runs `tailscale switch` (alpha, present in 1.104.2), re-applies the macOS resolver fix, and prints the tailnet it landed on. It also refuses politely when the target profile was never signed in on that machine — a first switch to this tailnet needs one interactive `tailscale login` on it, which is the operator's action.
