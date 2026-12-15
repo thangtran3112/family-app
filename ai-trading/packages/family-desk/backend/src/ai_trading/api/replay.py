@@ -32,7 +32,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Res
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
-from ai_trading.api.auth import AuthedUser, get_current_user, get_data_sources, get_session
+from ai_trading.api.auth import AuthedUser, SessionDep, get_current_user, get_data_sources
 from ai_trading.api.problems import problems_from_validation_error
 from ai_trading.api.schemas.replay import (
     AdvanceIn,
@@ -159,7 +159,7 @@ def _with_thread(db: Session, out: dict[str, Any], thread_id: int | None) -> dic
 @router.get("/universe-days", response_model=UniverseDaysOut)
 def get_universe_days(
     day: date | None = None,
-    db: Session = Depends(get_session),
+    db: Session = SessionDep,
     services: Services = Depends(get_services),
 ) -> dict[str, Any]:
     """The recorded universe (02o-b2): which mornings the Desk recorded the names it scanned, the first day a new plan
@@ -175,7 +175,7 @@ def get_universe_days(
 def get_session_state(
     session_id: PathId,
     user: AuthedUser = Depends(get_current_user),
-    db: Session = Depends(get_session),
+    db: Session = SessionDep,
     services: Services = Depends(get_services),
 ) -> dict[str, Any]:
     row = _call(svc_mod.get_row, db, user.id, session_id)
@@ -188,7 +188,7 @@ def patch_session(
     session_id: PathId,
     body: ReplaySessionPatch,
     user: AuthedUser = Depends(get_current_user),
-    db: Session = Depends(get_session),
+    db: Session = SessionDep,
     services: Services = Depends(get_services),
 ) -> dict[str, Any]:
     """Notes and the self-rating only; a key left out is left alone, `null` clears it."""
@@ -213,7 +213,7 @@ def advance_session(
     session_id: PathId,
     body: AdvanceIn,
     user: AuthedUser = Depends(get_current_user),
-    db: Session = Depends(get_session),
+    db: Session = SessionDep,
     services: Services = Depends(get_services),
 ) -> dict[str, Any]:
     """Follow the thread's clock (`sync`): the only thing a name may do to time. `to` and `step` are a 422 (a name does
@@ -243,7 +243,7 @@ def session_feed(
     min_size: int = Query(default=0, ge=0, le=1_000_000),
     min_notional: int = Query(default=0, ge=0, le=1_000_000_000),
     user: AuthedUser = Depends(get_current_user),
-    db: Session = Depends(get_session),
+    db: Session = SessionDep,
     services: Services = Depends(get_services),
 ) -> dict[str, Any]:
     out = _call(
@@ -273,7 +273,7 @@ def place_mark(
     session_id: PathId,
     raw: Any = Depends(_json_body),
     user: AuthedUser = Depends(get_current_user),
-    db: Session = Depends(get_session),
+    db: Session = SessionDep,
     services: Services = Depends(get_services),
 ) -> dict[str, Any]:
     """Place a practice mark at the playhead: the server stamps the time and the last print's price."""
@@ -288,7 +288,7 @@ def undo_mark(
     session_id: PathId,
     mark_id: PathId,
     user: AuthedUser = Depends(get_current_user),
-    db: Session = Depends(get_session),
+    db: Session = SessionDep,
     services: Services = Depends(get_services),
 ) -> dict[str, Any]:
     """Undo the last mark, only while the playhead has not moved since it was placed (else 409)."""
@@ -302,7 +302,7 @@ def place_order(
     session_id: PathId,
     raw: Any = Depends(_json_body),
     user: AuthedUser = Depends(get_current_user),
-    db: Session = Depends(get_session),
+    db: Session = SessionDep,
     services: Services = Depends(get_services),
 ) -> dict[str, Any]:
     """Place a limit, stop or stop-limit practice order, GTC (default) or Day (`timeInForce`). It fills when the
@@ -319,7 +319,7 @@ def cancel_order(
     session_id: PathId,
     order_id: PathId,
     user: AuthedUser = Depends(get_current_user),
-    db: Session = Depends(get_session),
+    db: Session = SessionDep,
     services: Services = Depends(get_services),
 ) -> dict[str, Any]:
     """Cancel a working practice order (409 once it has filled or been cancelled)."""
@@ -332,12 +332,13 @@ def cancel_order(
 def _detach(task: Callable[..., None], *args: Any) -> None:
     """Run a slow job (a prep, a re-scan) on its own thread, never as a FastAPI `BackgroundTasks` entry.
 
-    FastAPI closes a yield dependency (`get_session`: commit and close) only AFTER the response and its background
-    tasks. A request that read a running thread clock after it queued its task (`settle_day` takes the day list's row
-    lock) therefore kept that lock until the task ended, and a re-scan, which needs the same lock, waited on a request
-    that was waiting for it: a deadlock Postgres cannot see. Every poll of the thread then queued behind the lock, each
-    holding a pooled connection and a worker thread, until no route could get one (Cloudflare 524 on every
-    `/api/desk/*`, 500 on the polls that timed out of the pool). A detached thread leaves the request to end at once.
+    With the default yield-dependency scope FastAPI closed the request's session (`get_session`: commit and close)
+    only AFTER the response and its background tasks. A request that read a running thread clock after it queued its
+    task (`settle_day` takes the day list's row lock) then kept that lock until the task ended, and a re-scan, which
+    needs the same lock, waited on a request that was waiting for it: a deadlock Postgres cannot see. Every poll of the
+    thread then queued behind the lock, each holding a pooled connection and a worker thread, until no route could get
+    one (Cloudflare 524 on every `/api/desk/*`, 500 on the polls that timed out of the pool). `SessionDep` now ends the
+    session before the response, but a detached thread still leaves the request to end at once.
     The caller has committed what the task reads (the task has its own session)."""
     threading.Thread(target=task, args=args, name=task.__name__, daemon=True).start()
 
@@ -355,7 +356,7 @@ def get_screen(
     peek: str | None = Query(default=None, max_length=10, pattern=r"^[A-Z][A-Z0-9.]*$"),
     live: bool = Query(default=False),
     user: AuthedUser = Depends(get_current_user),
-    db: Session = Depends(get_session),
+    db: Session = SessionDep,
     services: Services = Depends(get_services),
 ) -> dict[str, Any]:
     """The thread's Screen (ADR-0025): the latest scan of her filters at the thread's time, her stars, the names she
@@ -369,7 +370,7 @@ def patch_screen(
     thread_id: PathId,
     body: ScreenPatch,
     user: AuthedUser = Depends(get_current_user),
-    db: Session = Depends(get_session),
+    db: Session = SessionDep,
     services: Services = Depends(get_services),
 ) -> dict[str, Any]:
     """Stars (at most 20 names from the Screen, each stamped with the thread's time), notes and the self-rating."""
@@ -434,7 +435,7 @@ def rescan_screen(
     thread_id: PathId,
     request: Request,
     user: AuthedUser = Depends(get_current_user),
-    db: Session = Depends(get_session),
+    db: Session = SessionDep,
     services: Services = Depends(get_services),
 ) -> dict[str, Any]:
     """Start a re-scan of the Screen's filters at the thread's time (02o-b2) and answer at once: the Screen with
@@ -480,7 +481,7 @@ def create_thread(
     request: Request,
     raw: Any = Depends(_json_body),
     user: AuthedUser = Depends(get_current_user),
-    db: Session = Depends(get_session),
+    db: Session = SessionDep,
     services: Services = Depends(get_services),
 ) -> dict[str, Any]:
     """Start a freestyle practice thread from a `PracticeThreadCreateV1`: a SIMULATED starting balance (default 50,000)
@@ -503,15 +504,13 @@ def create_thread(
 
 
 @router.get("/threads", response_model=list[ThreadSummaryOut])
-def list_threads(
-    user: AuthedUser = Depends(get_current_user), db: Session = Depends(get_session)
-) -> list[dict[str, Any]]:
+def list_threads(user: AuthedUser = Depends(get_current_user), db: Session = SessionDep) -> list[dict[str, Any]]:
     """Her threads, the active ones first, each with its plan, stats and today (the hub's resume list)."""
     return threads_mod.list_threads(db, user.id)
 
 
 @router.get("/threads/capacity", response_model=ThreadCapacityOut)
-def thread_capacity(user: AuthedUser = Depends(get_current_user), db: Session = Depends(get_session)) -> dict[str, int]:
+def thread_capacity(user: AuthedUser = Depends(get_current_user), db: Session = SessionDep) -> dict[str, int]:
     """The day-trade slots in use across all users and the most there can be (10). Declared before
     `/threads/{thread_id}`, which would otherwise read "capacity" as an id."""
     return threads_mod.capacity(db)
@@ -519,7 +518,7 @@ def thread_capacity(user: AuthedUser = Depends(get_current_user), db: Session = 
 
 @router.get("/threads/{thread_id}", response_model=ThreadOut)
 def get_thread(
-    thread_id: PathId, user: AuthedUser = Depends(get_current_user), db: Session = Depends(get_session)
+    thread_id: PathId, user: AuthedUser = Depends(get_current_user), db: Session = SessionDep
 ) -> dict[str, Any]:
     """One thread: its plan, stats, today, the daily P/L series (one row per ended day) and the balance curve. Every
     figure is read back from the ledger; nothing is stored twice."""
@@ -540,7 +539,7 @@ def patch_thread(
     thread_id: PathId,
     raw: Any = Depends(_json_body),
     user: AuthedUser = Depends(get_current_user),
-    db: Session = Depends(get_session),
+    db: Session = SessionDep,
     services: Services = Depends(get_services),
 ) -> dict[str, Any]:
     """Replace the risk plan and the entry size (`shares`, a day thread only; left out clears it) while the thread is
@@ -555,7 +554,7 @@ def patch_thread(
 def close_thread(
     thread_id: PathId,
     user: AuthedUser = Depends(get_current_user),
-    db: Session = Depends(get_session),
+    db: Session = SessionDep,
     services: Services = Depends(get_services),
 ) -> dict[str, Any]:
     """Close the thread (ADR-0025 P1): its working orders are cancelled ("Thread closed"), its plan is archived and its
@@ -567,7 +566,7 @@ def close_thread(
 
 @router.delete("/threads/{thread_id}", status_code=204, response_model=None)
 def delete_thread(
-    thread_id: PathId, user: AuthedUser = Depends(get_current_user), db: Session = Depends(get_session)
+    thread_id: PathId, user: AuthedUser = Depends(get_current_user), db: Session = SessionDep
 ) -> Response:
     """Delete the thread and everything under it: its ledger, plans, Screen and lanes. It cannot be undone; a thread
     that is not hers is a 404."""
@@ -580,7 +579,7 @@ def get_thread_ledger(
     thread_id: PathId,
     limit: int = Query(default=100, ge=1, le=threads_mod.LEDGER_LIMIT),
     user: AuthedUser = Depends(get_current_user),
-    db: Session = Depends(get_session),
+    db: Session = SessionDep,
 ) -> dict[str, Any]:
     """The thread's realized practice trades (`PracticeLedgerEntryV1`), newest first: the rows its balance is of."""
     return threads_mod.ledger_page(db, _call(threads_mod.get_thread, db, user.id, thread_id), limit=limit)
@@ -591,7 +590,7 @@ def get_thread_fills(
     thread_id: PathId,
     limit: int = Query(default=100, ge=1, le=threads_mod.LEDGER_LIMIT),
     user: AuthedUser = Depends(get_current_user),
-    db: Session = Depends(get_session),
+    db: Session = SessionDep,
 ) -> dict[str, Any]:
     """The thread's executions (ADR-0018), newest first: every Buy and Sell with its shares, price and time, and how
     many of the shares closed the name's position. The server keeps the book; the screen never rebuilds a trade from
@@ -604,7 +603,7 @@ def get_thread_fills(
 def get_thread_clock(
     thread_id: PathId,
     user: AuthedUser = Depends(get_current_user),
-    db: Session = Depends(get_session),
+    db: Session = SessionDep,
     services: Services = Depends(get_services),
 ) -> dict[str, Any]:
     """The thread's clock now (ADR-0025): its state, speed, the simulated time, when the first regular open after it
@@ -619,7 +618,7 @@ def control_thread_clock(
     thread_id: PathId,
     body: ClockIn,
     user: AuthedUser = Depends(get_current_user),
-    db: Session = Depends(get_session),
+    db: Session = SessionDep,
     services: Services = Depends(get_services),
 ) -> dict[str, Any]:
     """Play or pause the thread's clock, set its speed (1, 2, 5, 10), step it a bar, or jump it:
@@ -659,7 +658,7 @@ def put_thread_setup(
     thread_id: PathId,
     raw: Any = Depends(_json_body),
     user: AuthedUser = Depends(get_current_user),
-    db: Session = Depends(get_session),
+    db: Session = SessionDep,
     services: Services = Depends(get_services),
 ) -> dict[str, Any]:
     """Save the thread's setup (a `PracticeSetupV2`): the start instant, her filters and the chart setup. The first one
@@ -675,7 +674,7 @@ def put_thread_setup(
 def get_thread_portfolio(
     thread_id: PathId,
     user: AuthedUser = Depends(get_current_user),
-    db: Session = Depends(get_session),
+    db: Session = SessionDep,
     services: Services = Depends(get_services),
 ) -> dict[str, Any]:
     """The thread's Portfolio at its time T (ADR-0025): every open position across its lanes with its average cost, its
@@ -692,7 +691,7 @@ def open_thread_lane(
     thread_id: PathId,
     body: LaneIn,
     user: AuthedUser = Depends(get_current_user),
-    db: Session = Depends(get_session),
+    db: Session = SessionDep,
     services: Services = Depends(get_services),
 ) -> dict[str, Any]:
     """Open her lane on a name (or resume it): one book per name for the thread's life, at the thread's time. Any name
