@@ -12,6 +12,13 @@ Each package's rules live in its own `AGENTS.md` (see "Package rules"). This fil
 - Before any merge, stash, or reset in the main checkout, run `git status --short --branch`. Uncommitted or untracked files there belong to whichever other session left them: never stage, commit, stash, discard, or "clean up" them, and do not assume they are yours. If they block the merge, stop and tell the owner.
 - A reset of `feature/toby` discards every session's commits that are not on `dev` yet. Agents never reset it; the owner does that.
 
+## Levels
+
+- A session opened at any level also obeys every ancestor `AGENTS.md`: opened at `ai-trading/`, it gets the root `AGENTS.md` and `ai-trading/AGENTS.md`. Claude Code reads `AGENTS.md` natively, from the working directory and its ancestors.
+- The nearest `AGENTS.md` wins on conflict. Where a package rule and a root rule disagree, the package being edited wins (see "Package rules").
+- Package rules live in `<pkg>/.claude/rules/*.md`; shared rules live in the root `.claude/rules/*.md`. Claude Code loads the rule files of the working directory and its ancestors at launch, and a subdirectory's rules on demand. OpenCode reads them through each `opencode.json` `instructions` list.
+- A rule's `paths:` globs are relative to the directory that holds its `.claude/` folder. In `ai-trading/.claude/rules/`, the pattern is `packages/family-desk/**`, not `ai-trading/packages/family-desk/**`.
+
 ## Package rules
 
 Start a session inside the package you are changing. Each package's `AGENTS.md` governs that package only; where rules conflict, the package being edited wins. Never apply one app's branch, release, or deploy policy to another.
@@ -41,6 +48,7 @@ Start a session inside the package you are changing. Each package's `AGENTS.md` 
 ## Everywhere
 
 - Public repo: never commit or print secrets, email addresses, account numbers, or VPS addresses.
+- The full shared infrastructure rules (VPS, Firestore `family-config`, the Cloudflare token, GCP, infrastructure as code, the laptop mirror) are in `.claude/rules/shared-infrastructure.md`. The bullets below are the baseline every session gets.
 - All secrets and env values live in Firestore `family-config`, read and written only through `common/config/family_config.py`. No `.env` or key files in the repo.
 - Infrastructure is code under `infrastructure/`; no console edits. GCP commands use `CLOUDSDK_ACTIVE_CONFIG_NAME=personal`. One shared Cloudflare token (`shared/cloudflare`): never create another.
 - The family-app tailnet is for CI/CD deployment only (the deploy runners join as `tag:ci`). Operator and admin SSH to the host goes through the Cloudflare tunnel behind Cloudflare Access: skill `manage-cloudflare-tunnel`. Tailnet details: skill `manage-family-tailscale`.
