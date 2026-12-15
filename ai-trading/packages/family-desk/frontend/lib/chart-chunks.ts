@@ -50,16 +50,19 @@ export class ChunkedSeries<P extends { time: Time }> {
   private readonly create: () => LibSeries;
   private readonly join: boolean;
   private readonly size: number;
+  private readonly onCrosshairCleared: (() => void) | undefined;
 
   /**
    * `create` adds one library series to the chart, with the options the series starts with. `join` repeats the last point of a run as the first of the
-   * next, so a line is not broken between two runs. `pill` is the tag and last-price line the newest run starts with.
+   * next, so a line is not broken between two runs. `pill` is the tag and last-price line the newest run starts with. `onCrosshairCleared` is told whenever `cull` takes the
+   * crosshair away (the library says nothing then, as it does when the pointer leaves), so what the app shows for the crosshair can go with it.
    */
-  constructor(chart: IChartApi, create: () => LibSeries, join: boolean, pill: Partial<Pill> = {}, size = CHUNK_BARS) {
+  constructor(chart: IChartApi, create: () => LibSeries, join: boolean, pill: Partial<Pill> = {}, size = CHUNK_BARS, onCrosshairCleared?: () => void) {
     this.chart = chart;
     this.create = create;
     this.join = join;
     this.size = size;
+    this.onCrosshairCleared = onCrosshairCleared;
     this.pill = { lastValueVisible: pill.lastValueVisible ?? true, priceLineVisible: pill.priceLineVisible ?? true };
     this.addRun();
   }
@@ -163,6 +166,7 @@ export class ChunkedSeries<P extends { time: Time }> {
       // crosshair goes before the first change and comes back with the next mouse move; with no crosshair there is nothing to hit-test.
       if (!crosshairCleared) {
         this.chart.clearCrosshairPosition();
+        this.onCrosshairCleared?.();
         crosshairCleared = true;
       }
       run.series.applyOptions({ visible: wanted });

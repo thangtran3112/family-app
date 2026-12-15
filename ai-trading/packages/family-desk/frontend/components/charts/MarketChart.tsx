@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { chartPalette } from "@/lib/desk/chartPalette";
 import { ChunkedSeries, nextTask, runInSlices } from "@/lib/chart-chunks";
 import type {
@@ -214,8 +214,8 @@ function addMainRun(library: Library, chart: IChartApi, kind: MainKind): MainSer
 }
 
 /** The price series: a line or an area is joined from run to run, bars and candles stand alone. */
-const addMainSeries = (library: Library, chart: IChartApi, kind: MainKind): Runs =>
-  new ChunkedSeries(chart, () => addMainRun(library, chart, kind), kind === "Line" || kind === "Area");
+const addMainSeries = (library: Library, chart: IChartApi, kind: MainKind, onCrosshairCleared: () => void): Runs =>
+  new ChunkedSeries(chart, () => addMainRun(library, chart, kind), kind === "Line" || kind === "Area", {}, undefined, onCrosshairCleared);
 
 /** Gives each series of the main pane its place in the stack, bottom first (a later series is drawn over an earlier one): the session shading, the price series, the lines, the volume. */
 function restack(groups: Array<Runs | null>): void {
@@ -408,6 +408,11 @@ export function MarketChart({
   const pickBox = useRef<HTMLDivElement>(null);
   const [tip, setTip] = useState<{ x: number; y: number; text: string } | null>(null);
   const [pick, setPick] = useState<{ price: number; left: number; top: number } | null>(null);
+  // The chart took the crosshair away without the library saying so (`ChunkedSeries.cull`): what hangs on it goes as it does when the pointer leaves, the hover readout and the level tip.
+  const crosshairGone = useCallback(() => {
+    setTip(null);
+    crosshairCallback.current?.(null);
+  }, []);
   if (renderPick === undefined && pick !== null) setPick(null); // ordering became unavailable: an old pick must not come back with it
 
   useEffect(() => {
@@ -506,7 +511,7 @@ export function MarketChart({
       });
       resizeWatch.observe(container.current);
       mainKind.current = "Candlestick";
-      main.current = addMainSeries(module, currentChart, mainKind.current);
+      main.current = addMainSeries(module, currentChart, mainKind.current, crosshairGone);
       const levelAt = (y: number) => {
         const series = main.current?.tail;
         return series ? nearestLevel(levelsRef.current, y, (price) => series.priceToCoordinate(price)) : null;
@@ -584,8 +589,8 @@ export function MarketChart({
       linesFor.current = null;
       paneLinesMap.clear();
     };
-  // Chart lifecycle is mount/unmount only; data changes update series below.
-  }, []);
+  // Chart lifecycle is mount/unmount only (`crosshairGone` never changes); data changes update series below.
+  }, [crosshairGone]);
 
   useEffect(() => {
     const currentChart = chart.current;
@@ -618,7 +623,7 @@ export function MarketChart({
         main.current = null; // the library formats ticks while a series goes and while one comes: they see no price series then
         old.destroy();
         mainKind.current = wantKind;
-        main.current = addMainSeries(chartLibrary, currentChart, wantKind);
+        main.current = addMainSeries(chartLibrary, currentChart, wantKind, crosshairGone);
       }
       const mainRuns = main.current!; // the guard above holds: a closure cannot keep its narrowing
       // Culling (the end of this function) hides the runs outside the view. While the data is fed in slices the browser can paint between them, and a run that was
@@ -732,6 +737,8 @@ export function MarketChart({
               () => currentChart.addSeries(chartLibrary.LineSeries, { color: overlay.color, lineWidth: 2, priceLineVisible: false }) as MainSeries,
               true,
               { priceLineVisible: false },
+              undefined,
+              crosshairGone,
             );
             line = { id: overlay.id, series: created, look: "" };
             overlaySeries.current.set(key, line);
@@ -873,6 +880,8 @@ export function MarketChart({
           },
           false,
           { lastValueVisible: false, priceLineVisible: false },
+          undefined,
+          crosshairGone,
         );
       } else if (!volume && volumeSeries.current) {
         volumeSeries.current.destroy();
@@ -898,6 +907,8 @@ export function MarketChart({
           },
           false,
           { lastValueVisible: false, priceLineVisible: false },
+          undefined,
+          crosshairGone,
         );
       } else if (!sessionShading && shadeSeries.current) {
         shadeSeries.current.destroy();
@@ -1011,7 +1022,7 @@ export function MarketChart({
     const wrap = container.current;
     if (sliced && wrap) wrap.style.visibility = "hidden";
     return runInSlices(load(), sliced ? nextTask : null);
-  }, [ready, symbol, interval, bars, overlays, panes, levels, levelTips, markers, sessionShading, volume, lastPricePill, follow, firstDraw, sessionStart, clockTicks, chartType, moneyAxis, guardAxis]);
+  }, [ready, symbol, interval, bars, overlays, panes, levels, levelTips, markers, sessionShading, volume, lastPricePill, follow, firstDraw, sessionStart, clockTicks, chartType, moneyAxis, guardAxis, crosshairGone]);
 
   // Click-to-order: a dashed line with its price on the axis at the picked price, for as long as the pick is open. Declared after
   // the data effect, whose series swap (a chart-type change) it follows: the cleanup removes the line from the old series first.
