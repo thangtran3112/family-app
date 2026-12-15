@@ -15,7 +15,7 @@ from ai_trading_common.registry import DataSources
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
-from ai_trading.api.auth import AuthedUser, get_current_user, get_data_sources, get_session
+from ai_trading.api.auth import AuthedUser, SessionDep, get_current_user, get_data_sources
 from ai_trading.api.schemas.fundamental import BriefOut, ResearchOut, TimelineKind, TimelineOut, ValuationOut
 from ai_trading.fundamental_stub import research as stub_research
 from ai_trading.fundamental_stub import stub_enabled
@@ -41,7 +41,7 @@ def _symbol(raw: str) -> str:
 
 
 @router.get("/brief", response_model=BriefOut)
-def brief(db: Session = Depends(get_session), on: Annotated[date | None, Query(alias="date")] = None) -> dict[str, Any]:
+def brief(db: Session = SessionDep, on: Annotated[date | None, Query(alias="date")] = None) -> dict[str, Any]:
     """Every analyzed stock after the close, the run summary and the track-record counts. No Desk AI run exists before
     step 5: no rows, no run, and the track record counts the stored calls."""
     if stub_enabled():
@@ -50,7 +50,7 @@ def brief(db: Session = Depends(get_session), on: Annotated[date | None, Query(a
 
 
 @router.get("/symbols/{symbol}", response_model=ResearchOut)
-def research(symbol: str, db: Session = Depends(get_session)) -> dict[str, Any]:
+def research(symbol: str, db: Session = SessionDep) -> dict[str, Any]:
     """Consensus EPS, revisions and analyst targets from the stored snapshots; `verdict` is null until step 5."""
     if stub_enabled():
         return stub_research.research(symbol.upper())
@@ -59,7 +59,7 @@ def research(symbol: str, db: Session = Depends(get_session)) -> dict[str, Any]:
 
 @router.get("/symbols/{symbol}/valuation", response_model=ValuationOut)
 def valuation(
-    symbol: str, db: Session = Depends(get_session), sources: DataSources = Depends(get_data_sources)
+    symbol: str, db: Session = SessionDep, sources: DataSources = Depends(get_data_sources)
 ) -> dict[str, Any]:
     """The four valuation methods per share, the 60/40 blend against the price, and the earnings reaction."""
     if stub_enabled():
@@ -74,7 +74,7 @@ def timeline(
     limit: Annotated[int, Query(ge=1, le=_MAX_LIMIT)] = _DEFAULT_LIMIT,
     offset: Annotated[int, Query(ge=0)] = 0,
     user: AuthedUser = Depends(get_current_user),
-    db: Session = Depends(get_session),
+    db: Session = SessionDep,
     sources: DataSources = Depends(get_data_sources),
 ) -> dict[str, Any]:
     if stub_enabled():

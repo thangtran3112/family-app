@@ -14,7 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ai_trading.alerts.tags import table_tags
-from ai_trading.api.auth import AuthedUser, get_current_user, get_data_sources, get_session
+from ai_trading.api.auth import AuthedUser, SessionDep, get_current_user, get_data_sources
 from ai_trading.api.market_data import validate_symbol
 from ai_trading.api.schemas.watchlists import (
     WatchlistNameBase,
@@ -120,9 +120,7 @@ def _items_out(session: Session, items: list[WatchlistItem]) -> list[WatchlistIt
 
 
 @router.get("", response_model=list[WatchlistOut])
-def list_watchlists(
-    user: AuthedUser = Depends(get_current_user), session: Session = Depends(get_session)
-) -> list[WatchlistOut]:
+def list_watchlists(user: AuthedUser = Depends(get_current_user), session: Session = SessionDep) -> list[WatchlistOut]:
     rows = session.execute(select(Watchlist).where(Watchlist.user_id == user.id).order_by(Watchlist.id)).scalars()
     return [WatchlistOut(id=row.id, name=row.name, horizon=row.horizon) for row in rows]
 
@@ -131,7 +129,7 @@ def list_watchlists(
 def list_watchlist_items(
     watchlist_id: int,
     user: AuthedUser = Depends(get_current_user),
-    session: Session = Depends(get_session),
+    session: Session = SessionDep,
 ) -> list[WatchlistItemReadOut]:
     _owned_watchlist(session, watchlist_id, user)
     return _items_out(session, _ordered_items(session, watchlist_id))
@@ -141,7 +139,7 @@ def list_watchlist_items(
 def watchlist_table(
     watchlist_id: int,
     user: AuthedUser = Depends(get_current_user),
-    session: Session = Depends(get_session),
+    session: Session = SessionDep,
 ) -> WatchlistTable:
     watchlist = _owned_watchlist(session, watchlist_id, user)
     items = _ordered_items(session, watchlist_id)
@@ -214,7 +212,7 @@ def watchlist_table(
 
 @router.post("", status_code=201, response_model=WatchlistOut)
 def create_watchlist(
-    body: WatchlistCreate, user: AuthedUser = Depends(get_current_user), session: Session = Depends(get_session)
+    body: WatchlistCreate, user: AuthedUser = Depends(get_current_user), session: Session = SessionDep
 ) -> WatchlistOut:
     # Serialize owner-local name checks without a schema migration; another owner can reuse a name.
     owner = session.execute(select(User).where(User.id == user.id).with_for_update()).scalar_one_or_none()
@@ -235,7 +233,7 @@ def rename_watchlist(
     watchlist_id: int,
     body: WatchlistRename,
     user: AuthedUser = Depends(get_current_user),
-    session: Session = Depends(get_session),
+    session: Session = SessionDep,
 ) -> WatchlistOut:
     # Same owner-level lock as create: the name check must not race another create or rename.
     session.execute(select(User.id).where(User.id == user.id).with_for_update())
@@ -252,7 +250,7 @@ def rename_watchlist(
 
 @router.delete("/{watchlist_id}", status_code=204, response_model=None)
 def delete_watchlist(
-    watchlist_id: int, user: AuthedUser = Depends(get_current_user), session: Session = Depends(get_session)
+    watchlist_id: int, user: AuthedUser = Depends(get_current_user), session: Session = SessionDep
 ) -> None:
     row = _owned_watchlist(session, watchlist_id, user, lock=True)
     # Strategies name their universe by the list's name (`watch.universe.watchlist`), so a live one blocks the delete.
@@ -277,7 +275,7 @@ def reorder_watchlist_items(
     watchlist_id: int,
     body: WatchlistOrder,
     user: AuthedUser = Depends(get_current_user),
-    session: Session = Depends(get_session),
+    session: Session = SessionDep,
 ) -> list[WatchlistItemReadOut]:
     _owned_watchlist(session, watchlist_id, user, lock=True)
     items = _ordered_items(session, watchlist_id, lock=True)
@@ -318,7 +316,7 @@ def add_watchlist_item(
     body: WatchlistItemCreate,
     request: Request,
     user: AuthedUser = Depends(get_current_user),
-    session: Session = Depends(get_session),
+    session: Session = SessionDep,
     data_sources: DataSources = Depends(get_data_sources),
 ) -> WatchlistItemOut:
     _owned_watchlist(session, watchlist_id, user, lock=True)
@@ -352,7 +350,7 @@ def add_watchlist_item(
         raise
     # Commit before the backfill, which would otherwise hold the list's row lock for as long as the provider takes and
     # fail every other request on the list with 503 at `lock_timeout` (D-244). A detached thread, not `BackgroundTasks`:
-    # see `api/replay.py::_detach` (a yield dependency closes only after the background task). A future symbol's
+    # see `api/replay.py::_detach` (why a thread, not `BackgroundTasks`). A future symbol's
     # backfill writes nothing, but the `watchlist_items` row is created either way.
     session.commit()
     threading.Thread(
@@ -369,7 +367,7 @@ def remove_watchlist_item(
     watchlist_id: int,
     symbol: str,
     user: AuthedUser = Depends(get_current_user),
-    session: Session = Depends(get_session),
+    session: Session = SessionDep,
 ) -> None:
     _owned_watchlist(session, watchlist_id, user)
     item = session.get(WatchlistItem, (watchlist_id, symbol))

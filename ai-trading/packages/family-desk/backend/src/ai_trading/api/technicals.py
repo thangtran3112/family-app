@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, FiniteFloat
 from sqlalchemy.orm import Session
 
-from ai_trading.api.auth import AuthedUser, get_current_user, get_data_sources, get_session
+from ai_trading.api.auth import AuthedUser, SessionDep, get_current_user, get_data_sources
 from ai_trading.api.bars import INTERVAL_DELTA, utc_datetime
 from ai_trading.api.market_data import bar_as_of, finite_or_none, get_market_bars, validate_symbol
 from ai_trading.api.schemas.common import Stamp
@@ -235,7 +235,7 @@ def technicals(
     days: int = Query(default=365, ge=1, le=3650),
     data_sources: DataSources = Depends(get_data_sources),
     user: AuthedUser = Depends(get_current_user),
-    session: Session = Depends(get_session),
+    session: Session = SessionDep,
 ) -> TechnicalsOut:
     """The desk's technical view for one timeframe. Stub (`DESK_MVP_STUB=1`): SPY, NVDA, MSFT from the snapshot;
     `gauges.strategies` is a sample for NVDA 15m only. Real mode computes everything from the bars: the last

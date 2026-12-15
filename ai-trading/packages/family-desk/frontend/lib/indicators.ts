@@ -124,6 +124,59 @@ export function calcKDJ(highs: number[], lows: number[], closes: number[], perio
 
 // ---- Family Desk addition (not part of the Vibe-Trading original). ----
 
+/** Mean of `values[i - period + 1 .. i]`, unknown until `period` known values end at `i`. A null inside the window leaves the mean unknown. */
+function rollingMean(values: N[], period: number): N[] {
+  return values.map((_, i) => {
+    if (i < period - 1) return null;
+    let sum = 0;
+    for (let j = i - period + 1; j <= i; j++) {
+      const value = values[j];
+      if (value === null || value === undefined) return null;
+      sum += value;
+    }
+    return sum / period;
+  });
+}
+
+/**
+ * Slow stochastic oscillator, written from the textbook formula (the backend's `stochastic`, `core/indicators.py`, is the reference):
+ *   raw %K = 100 * (close - lowest low of `period` bars) / (highest high of `period` bars - lowest low), 50 when the range is zero;
+ *   %K (slow) = simple mean of the last `kSmooth` raw %K;   %D = simple mean of the last `dPeriod` %K.
+ * Unknown until `period + kSmooth - 1` bars for %K and `period + kSmooth + dPeriod - 2` bars for %D (18 for 14, 3, 3).
+ */
+export function calcStochastic(highs: number[], lows: number[], closes: number[], period = 14, kSmooth = 3, dPeriod = 3) {
+  const raw: N[] = closes.map((close, i) => {
+    if (i < period - 1) return null;
+    let hi = -Infinity, lo = Infinity;
+    for (let j = i - period + 1; j <= i; j++) {
+      if (highs[j] > hi) hi = highs[j];
+      if (lows[j] < lo) lo = lows[j];
+    }
+    return hi === lo ? 50 : (100 * (close - lo)) / (hi - lo);
+  });
+  const k = rollingMean(raw, kSmooth);
+  return { k, d: rollingMean(k, dPeriod) };
+}
+
+/**
+ * Average true range, Wilder's: TR = max(high, prior close) - min(low, prior close) (just high - low on the first bar);
+ * ATR is the mean of the first `period` TRs at bar `period - 1`, then ATR = (previous ATR * (period - 1) + TR) / period. The backend's `atr`.
+ */
+export function calcATR(highs: number[], lows: number[], closes: number[], period = 14): N[] {
+  const out: N[] = new Array(closes.length).fill(null);
+  if (closes.length < period) return out;
+  const tr = closes.map((close, i) => (i === 0 ? highs[0] - lows[0] : Math.max(highs[i], closes[i - 1]) - Math.min(lows[i], closes[i - 1])));
+  let atr = 0;
+  for (let i = 0; i < period; i++) atr += tr[i];
+  atr /= period;
+  out[period - 1] = atr;
+  for (let i = period; i < closes.length; i++) {
+    atr = (atr * (period - 1) + tr[i]) / period;
+    out[i] = atr;
+  }
+  return out;
+}
+
 const etDayFormat = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" });
 
 /** The New York trading day of a bar: `YYYY-MM-DD` for a timestamp, the date itself for a daily bar. */

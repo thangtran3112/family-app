@@ -9,7 +9,7 @@ armed strategy). A tape row is `[time, price, size, tick]`, oldest first.
 """
 
 from datetime import date, datetime
-from typing import ClassVar, Literal
+from typing import Annotated, ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, field_serializer, model_validator
 
@@ -481,6 +481,10 @@ class AdvanceOut(SwingOptional):
     # the day thread's server-side clock while it RUNS (ADR-0018): the chart follows it and shows a hint when it is not.
     # Left out of the JSON when the clock is not running (and always for a swing or a standalone session).
     thread_clock: ThreadClockStateOut | None = None
+    # a sync answer only: the thread header as it stands now. The clock settles every lane's resting orders in whichever
+    # lane syncs first, and this answer carries the asking lane's orders only, so another lane's fill moves the balance
+    # here without touching anything else in it. Left out of a feed.
+    thread: ThreadBriefOut | None = None
     # a stop was crossed on any open name of the day: play stopped at the close of its bar (a swing or a day session).
     # Left out of the JSON while there is no pause.
     paused: PausedOut | None = None
@@ -533,9 +537,9 @@ class OrderIn(BaseModel):
 
     side: OrderSide
     orderType: WorkingOrderType
-    shares: int | None = Field(default=None, ge=1)
-    limitPrice: float | None = None
-    stopPrice: float | None = None
+    shares: Annotated[int | None, Field(ge=1, le=2147483647)] = None
+    limitPrice: Annotated[float | None, Field(gt=0.0, le=1000000.0)] = None
+    stopPrice: Annotated[float | None, Field(gt=0.0, le=1000000.0)] = None
     timeInForce: TimeInForce = "gtc"
 
 

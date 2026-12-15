@@ -217,6 +217,9 @@ export type ChartMarkerInput = {
 
 const etDay = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" });
 
+/** The New York calendar day of an instant (seconds), as "2026-12-14": equal strings are the same day. */
+export const etDayKey = (seconds: number): string => etDay.format(new Date(seconds * 1000));
+
 function markerStyle(marker: ChartMarkerInput): Pick<SeriesMarkerBar<Time>, "position" | "shape" | "color" | "text"> {
   switch (marker.kind) {
     case "pattern": return { position: "belowBar", shape: "arrowUp", color: "#F2F2F4", text: marker.label };
@@ -281,6 +284,9 @@ export function crosshairPoint(
 const etClock = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "2-digit", minute: "2-digit" });
 const etMonthDay = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", month: "short", day: "numeric" });
 
+/** "Dec 12": the New York date of an instant (seconds), the format the replay axis prints at a day change. */
+export const formatEtDate = (seconds: number): string => etMonthDay.format(new Date(seconds * 1000));
+
 /** "10:05 AM" in New York; empty for a business-day time (daily bars have no clock). */
 export function formatChartClock(time: Time): string {
   if (typeof time === "object") return "";
@@ -288,11 +294,25 @@ export function formatChartClock(time: Time): string {
   return etClock.format(date);
 }
 
-/** Replay axes: time of day on time ticks, "Oct 22" on day ticks. `tickType` is the library's TickMarkType (3 and up are time ticks). */
-export function replayTickLabel(time: Time, tickType: number): string {
-  if (tickType >= 3) return formatChartClock(time);
+/**
+ * Replay axes: "Oct 22" on the tick where the New York day changes from the bar before it (the first bar counts as a change), the time of day on
+ * every other tick. The library's tick type is not used: it marks a day change from the UTC date, which in winter falls at 7 PM New York inside the
+ * extended hours, so the date was printed nine hours early and the real new day got none. `bars` must be in time order. The answer depends only
+ * on the bars, not on the order the library asks for labels in, so its label cache cannot change it.
+ */
+export function replayTickLabel(time: Time, bars: readonly ChartBar[]): string {
   if (typeof time === "object") return "";
-  return etMonthDay.format(new Date(typeof time === "number" ? time * 1000 : time));
+  const at = timeKey(time);
+  // The count of bars that start before the tick: the bar before it is the last of them.
+  let low = 0;
+  let high = bars.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (timeKey(chartTime(bars[mid]!.t)) < at) low = mid + 1;
+    else high = mid;
+  }
+  const newDay = low === 0 || etDay.format(new Date(timeKey(chartTime(bars[low - 1]!.t)) * 1000)) !== etDay.format(new Date(at * 1000));
+  return newDay ? etMonthDay.format(new Date(at * 1000)) : formatChartClock(time);
 }
 
 /** The library's axis type size (`layout.fontSize`, 12 by default): the chart sets no other. */
@@ -457,14 +477,75 @@ export function pinnedRange(count: number, anchor: number, span: number, lookbac
   return { from, to: from + span };
 }
 
+/** How far (px) a view's right edge may be from where the follow put it and still count as parked: a drag or a wheel notch of a few pixels is a slip of the hand. A distance in bars would be 225 px at two bars on 900 px. */
+export const PARKED_TOLERANCE_PX = 3;
+
 /**
- * Does an update move a followed chart to its newest bar? Not before the open (`waiting`, D-186), and not once she has scrolled back: the view
- * is hers when its right edge is more than a bar and a half behind the newest bar the chart had (`visible` is the view before the update).
- * Otherwise it is parked at the newest bar and goes with it, from the first session bar on, whatever the data came from (the clock's Play,
- * a Pause in another window, the clock route: D-195).
+ * Does an update move a followed chart to its newest bar? Not before the open (`waiting`, D-186), and not once she has moved the view: it is
+ * parked only while its right edge is where the follow put it (`parkedTo`; `visible` is the view before the update, `widthPx` the plot's width).
+ * The follow sets that edge exactly (`scrollToPosition`), so it is read back exactly: the tolerance is `PARKED_TOLERANCE_PX` in pixels, not in bars.
+ * A drag, a wheel or a pinch moves the edge, and the view is hers from then on: the next bar must not undo her zoom or her scroll, whether she went
+ * back to read the past or zoomed about the cursor to look at one stretch (the old test, "no more than a bar and a half behind the newest bar", also held
+ * for every zoom and every scroll toward the blank, so each new bar snapped them back). Parked, it goes with the newest bar from the first session bar
+ * on, whatever the data came from (the clock's Play, a Pause in another window, the clock route: D-195).
  */
-export function followsNewest(follow: boolean, visible: LogicalRange | null, lastIndex: number, waiting: LogicalRange | null): boolean {
-  return follow && waiting === null && (visible === null || visible.to >= lastIndex - 1.5);
+export function followsNewest(
+  follow: boolean,
+  visible: LogicalRange | null,
+  parkedTo: number,
+  waiting: LogicalRange | null,
+  widthPx: number,
+  back?: { strayed: boolean; lastIndex: number; rightPad: number },
+): boolean {
+  if (!follow || waiting !== null) return false;
+  if (visible === null) return true;
+  const slots = visible.to - visible.from + 1;
+  if (Math.abs(visible.to - parkedTo) <= (PARKED_TOLERANCE_PX * slots) / Math.max(1, widthPx)) return true;
+  return back !== undefined && back.strayed && inResumeWindow(visible, back.lastIndex, back.rightPad, widthPx);
+}
+
+/** How many px of blank past the follow pad a returning view may still show and resume: a hand lands 10 to 30 px off, whatever the zoom or the plot's width. */
+export const RESUME_SLACK_PX = 50;
+
+/**
+ * She drags back to the newest bar by hand and lands a few pixels off the old place; no hand lands within 3 px, so the exact rule left the view
+ * parked and the live bar crept one bar a minute to the right edge. A view that still shows more blank than `RESUME_SLACK_PX` has not come
+ * back. The window applies only to a view that had strayed beyond it (`nextStrayed`): a view she moved a bar or two from the follow place,
+ * and never took farther, is hers, as PR 471 settled.
+ */
+function resumeSlackBars(visible: LogicalRange, widthPx: number): number {
+  return ((visible.to - visible.from + 1) * RESUME_SLACK_PX) / Math.max(1, widthPx);
+}
+
+/** The newest bar is whole on screen (its right half-bar is in view) and no more than the pad plus `RESUME_SLACK_PX` of blank lies right of it. */
+export function inResumeWindow(visible: LogicalRange, lastIndex: number, rightPad: number, widthPx: number): boolean {
+  const gap = visible.to - lastIndex;
+  return gap >= 0.5 && gap <= rightPad + resumeSlackBars(visible, widthPx);
+}
+
+/**
+ * The one place the "has strayed" flag is set when the view is read (a drag, a zoom, a bar), and cleared with it: while the view waits before the open
+ * (`waiting`) it is not strayed, so a drag made there is hers and the first bar cannot resume it; back at the follow place (within `PARKED_TOLERANCE_PX`)
+ * clears it; inside the resume window it stays as it was (a drag of a bar or two from the follow place is hers and must not become a stray); farther
+ * than the slack from the follow place and outside the window sets it. A resume and Latest clear it on their own paths, to the same state; a fit needs no
+ * clear of its own, the read after it finds the view at the follow place or waiting.
+ */
+export function nextStrayed(strayed: boolean, visible: LogicalRange, lastIndex: number, rightPad: number, parkedTo: number, widthPx: number, waiting = false): boolean {
+  if (waiting || followsNewest(true, visible, parkedTo, null, widthPx)) return false;
+  if (inResumeWindow(visible, lastIndex, rightPad, widthPx)) return strayed;
+  return strayed || Math.abs(visible.to - parkedTo) > resumeSlackBars(visible, widthPx);
+}
+
+/**
+ * Where the right edge of a followed chart's view was put by the last update: the right edge of the range it waited at before the open (that
+ * range is `firstDraw + 9` slots wide whatever the lookback, so with fewer pre-open bars than that its edge is not `newest + pad`), else `pad`
+ * slots past the newest bar it had (`scrollToPosition(pad)`, and the first draw). The library keeps at least two bars on screen, so the offset it
+ * holds is at most the slots in view minus two (`visible.to - visible.from - 1`): a view zoomed in to fewer than `pad + 2` bars is parked at that
+ * offset, and `pad` is not where it can be.
+ */
+export function parkedEdge(waited: LogicalRange | null, lastIndex: number, rightPad: number, visible: LogicalRange | null): number {
+  if (waited !== null) return waited.to;
+  return lastIndex + (visible === null ? rightPad : Math.min(rightPad, visible.to - visible.from - 1));
 }
 
 /**

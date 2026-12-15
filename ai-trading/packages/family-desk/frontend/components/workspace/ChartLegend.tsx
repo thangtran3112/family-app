@@ -1,6 +1,6 @@
 "use client";
 
-import type { CSSProperties } from "react";
+import { useLayoutEffect, useRef, type CSSProperties } from "react";
 import type { LegendModel } from "@/lib/desk/workspace";
 import styles from "./workspaceHeader.module.css";
 
@@ -33,8 +33,19 @@ function LegendItem({ label, color, value, style }: LegendEntry) {
  * (the replay chart); a hidden one stays listed, its swatch dimmed and its value reading "hidden".
  */
 export function ChartLegend({ model, onToggle }: { model: LegendModel; onToggle?: (id: string) => void }) {
+  const root = useRef<HTMLDivElement>(null);
+  // An entry that is off and not on by default leaves the legend (a pane, SMA, Bollinger), and a button that leaves takes the keyboard focus to the page.
+  // After a toggle that lost it, focus goes to the entry now at that place, else the last one, so the next Tab carries on from where she was.
+  const toggled = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const place = toggled.current;
+    toggled.current = null;
+    if (place === null || (document.activeElement !== null && document.activeElement !== document.body)) return;
+    const buttons = root.current?.querySelectorAll("button") ?? [];
+    buttons[Math.min(place, buttons.length - 1)]?.focus();
+  }, [model]);
   return (
-    <div className={styles.legend}>
+    <div className={styles.legend} ref={root}>
       <div className={styles.legendTitle}>{model.title}</div>
       {model.items.map((item) =>
         onToggle ? (
@@ -45,7 +56,10 @@ export function ChartLegend({ model, onToggle }: { model: LegendModel; onToggle?
             aria-pressed={!item.hidden}
             data-hidden={item.hidden ? "true" : undefined}
             title={`${item.hidden ? "Show" : "Hide"} ${item.label}`}
-            onClick={() => onToggle(item.id)}
+            onClick={() => {
+              toggled.current = model.items.indexOf(item);
+              onToggle(item.id);
+            }}
           >
             <Swatch color={item.color} style={item.style} />
             <span>{item.label}</span>

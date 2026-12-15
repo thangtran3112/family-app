@@ -27,9 +27,11 @@ from freestyle_world import (
     sync,
 )
 from sqlalchemy import select, text
+from sqlalchemy.exc import IntegrityError
 
 from ai_trading.db.models import PracticeMark, PracticeThread
 from ai_trading.replay import clock as clock_mod
+from ai_trading.replay import plan as plan_mod
 from ai_trading.replay import positions as positions_mod
 from ai_trading.replay import session as session_mod
 from ai_trading.replay import threads as threads_mod
@@ -134,6 +136,28 @@ def test_closing_the_thread_cancels_orders_freezes_time_and_keeps_positions(db_s
     assert portfolio(db_session, svc, thread)["account"]["equity_usd"] == 49_000.0
 
 
+def test_a_closed_thread_takes_no_mark_order_or_undo(db_session, user_id, svc) -> None:
+    thread = start(db_session, user_id, svc)
+    gapper = lane(db_session, user_id, svc, thread, "GAPPER")
+    entry = mark(db_session, user_id, svc, gapper, "long_entry", shares=100)["mark"]["id"]
+    threads_mod.close_thread(db_session, user_id, thread.id, svc.now(), svc)
+    db_session.commit()
+
+    statuses = []
+    for attempt in (
+        lambda: mark(db_session, user_id, svc, gapper, "long_exit"),
+        lambda: order(db_session, user_id, svc, gapper, "sell", "limit", limitPrice=150.0),
+        lambda: session_mod.undo_mark(db_session, user_id, gapper.id, entry, svc),
+    ):
+        with pytest.raises(ReplayProblem) as problem:
+            attempt()
+        statuses.append(problem.value.status)
+    assert statuses == [409, 409, 409]
+    assert ledger(db_session, thread) == []
+    [held] = _held(db_session, svc, thread)
+    assert held["shares"] == 100
+
+
 # -- (c) forward only -----------------------------------------------------------------------------------------------
 
 
@@ -228,6 +252,28 @@ def test_a_resting_stop_sell_fills_inside_a_multi_day_jump_at_the_gap_open(db_se
     [row] = ledger(db_session, thread)
     assert (float(row.pnl_usd), float(row.exit_price), row.day) == (-1000.0, 40.0, DAYS[1])  # booked on the ET date
     assert portfolio(db_session, svc, thread)["account"]["balance"] == 49_000.0
+
+
+def test_a_sync_answers_the_thread_balance_a_fill_on_another_lane_changed(
+    db_session, user_id, svc, world, wall
+) -> None:
+    """The clock settles every lane's resting orders in whichever lane syncs first. That answer carries its own lane's
+    orders only, so the balance another lane's fill moved must ride on it, or the lane's page keeps the old one."""
+    bend(world, "FLAT", 1, "04:00", None, open=40.0, high=40.0, low=40.0, close=40.0)  # Tuesday gaps down to 40
+    thread = start(db_session, user_id, svc)
+    flat, gapper = lane(db_session, user_id, svc, thread, "FLAT"), lane(db_session, user_id, svc, thread, "GAPPER")
+    mark(db_session, user_id, svc, flat, "long_entry", shares=100)
+    order(db_session, user_id, svc, flat, "sell", "stop", stopPrice=48.0, timeInForce="gtc")
+    before = sync(db_session, user_id, svc, gapper)
+    assert before["thread"]["balance"] == 50_000.0
+
+    control(db_session, user_id, svc, thread, running=True, speed=10)
+    wall[0] += timedelta(hours=7, minutes=30)  # the clock crosses Tuesday 04:01 with no request
+
+    after = sync(db_session, user_id, svc, gapper)  # GAPPER's sync settles FLAT's stop
+
+    assert after["orders"] == []  # FLAT's order is not in GAPPER's answer
+    assert after["thread"] == {**before["thread"], "balance": 49_000.0}
 
 
 def test_a_day_order_expires_at_its_session_end_and_does_not_fill_the_next_day(db_session, user_id, svc, world) -> None:
@@ -460,3 +506,17 @@ def test_a_lane_left_behind_by_a_jump_reads_at_the_threads_time_and_catches_up_o
     db_session.refresh(gapper)
     start_, end_ = session_mod.spans_of(gapper.away)[-1]  # joins the span before it (the lane opened at 10:00)
     assert start_ <= at(0, "10:00") and end_ == at(2, "12:00")
+
+
+def test_a_lane_open_that_loses_the_attempt_race_re_raises_when_its_own_lane_is_absent(
+    db_session, user_id, svc, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two threads of one owner open the same name on the same day. The attempt count misses the other thread's lane (a
+    concurrent writer), so this insert conflicts on the attempt number and this thread has no lane of its own to return:
+    the conflict is re-raised, not a `NoResultFound`."""
+    first, second = start(db_session, user_id, svc), start(db_session, user_id, svc)
+    lane(db_session, user_id, svc, second, "FLAT")  # attempt 1 is the other thread's
+    monkeypatch.setattr(session_mod, "_next_attempt", lambda db, owner, symbol, day: 1)
+    with pytest.raises(IntegrityError):
+        plan_mod.open_lane(db_session, user_id, first.id, "FLAT", svc)
+    db_session.rollback()

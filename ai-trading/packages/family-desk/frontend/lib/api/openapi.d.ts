@@ -1821,6 +1821,7 @@ export interface components {
             stamp: components["schemas"]["Stamp"];
             /** Strip */
             strip?: components["schemas"]["StripRowOut"][] | null;
+            thread?: components["schemas"]["ThreadBriefOut"] | null;
             thread_clock?: components["schemas"]["ThreadClockStateOut"] | null;
             /** Thread Time */
             thread_time?: string | null;
@@ -2948,6 +2949,7 @@ export interface components {
             stamp: components["schemas"]["Stamp"];
             /** Strip */
             strip?: components["schemas"]["StripRowOut"][] | null;
+            thread?: components["schemas"]["ThreadBriefOut"] | null;
             thread_clock?: components["schemas"]["ThreadClockStateOut"] | null;
             /** Thread Time */
             thread_time?: string | null;

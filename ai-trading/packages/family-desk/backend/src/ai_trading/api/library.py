@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ai_trading.alerts import service
-from ai_trading.api.auth import AuthedUser, get_current_user, get_session
+from ai_trading.api.auth import AuthedUser, SessionDep, get_current_user
 from ai_trading.api.problems import problems_from_validation_error
 from ai_trading.api.schemas.library import (
     LibraryAttachIn,
@@ -88,7 +88,7 @@ def list_library(
 
 @router.get("/{entry_id}", response_model=LibraryEntryOut)
 def get_library_entry(
-    entry_id: str, user: AuthedUser = Depends(get_current_user), session: Session = Depends(get_session)
+    entry_id: str, user: AuthedUser = Depends(get_current_user), session: Session = SessionDep
 ) -> LibraryEntryOut:
     _, entry = _entry(entry_id)
     template = load_template(entry.file)
@@ -112,7 +112,7 @@ def attach_library_entry(
     body: LibraryAttachIn,
     response: Response,
     user: AuthedUser = Depends(get_current_user),
-    session: Session = Depends(get_session),
+    session: Session = SessionDep,
 ) -> LibraryAttachOut:
     index, entry = _entry(entry_id)
     reason = _blocked_reason(entry)

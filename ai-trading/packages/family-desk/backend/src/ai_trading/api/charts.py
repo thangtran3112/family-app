@@ -19,7 +19,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ai_trading.api.auth import AuthedUser, get_current_user, get_session
+from ai_trading.api.auth import AuthedUser, SessionDep, get_current_user
 from ai_trading.api.bars import Interval, utc_datetime
 from ai_trading.api.market_data import _MAX_SOURCE_DAYS, _weekly_bars, validate_symbol
 from ai_trading.api.schemas.market import FireMarkerOut, MarkersOut, PatternMarkerOut
@@ -210,7 +210,7 @@ def markers(
     to: datetime | None = None,
     all_patterns: bool = False,
     user: AuthedUser = Depends(get_current_user),
-    session: Session = Depends(get_session),
+    session: Session = SessionDep,
 ) -> MarkersOut:
     """Pattern markers on closed bars (drawn below the bar) plus the fires of her strategies (a bell above),
     filtered to `from`..`to` on the bar start for patterns and the bar time for fires."""
