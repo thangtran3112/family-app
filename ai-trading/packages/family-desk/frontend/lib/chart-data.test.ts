@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { attachPinchZoom, chartTime, candlestickData, changedFrom, currentValue, followsNewest, parkedEdge, lineData, pinchFactor, pinnedRange, rightOffsetOption, syncSeries, syncSeriesSteps, valueRuns, zoomedRange, type ChartBar, type SeriesFed } from "./chart-data.ts";
+import { attachPinchZoom, chartTime, candlestickData, changedFrom, currentValue, followsNewest, inResumeWindow, nextStrayed, parkedEdge, lineData, pinchFactor, pinnedRange, rightOffsetOption, syncSeries, syncSeriesSteps, valueRuns, zoomedRange, type ChartBar, type SeriesFed } from "./chart-data.ts";
 
 test("date-only chart times stay business days without an ET date shift", () => {
   assert.deepEqual(chartTime("2026-10-16"), { year: 2026, month: 10, day: 16 });
@@ -630,4 +630,82 @@ test("a view zoomed in to two or three bars is hers once she moves it by a few p
   assert.equal(edge3, 6004);
   assert.equal(followsNewest(true, three, edge3, null, 900), true);
   assert.equal(followsNewest(true, { from: 6002 - 0.44, to: 6004 - 0.44 }, edge3, null, 900), false, "dragged 0.44 bar (132 px): hers");
+});
+
+test("a view she dragged back to the newest bar resumes the follow when it lands a few px short, but only if it had strayed (F3)", () => {
+  // 100 slots on 900 px: 9 px a bar. Newest bar 6003, pad 10: the follow's right edge is 6013.
+  const edge = parkedEdge(null, 6003, 10, null);
+  const back = (strayed: boolean) => ({ strayed, lastIndex: 6003, rightPad: 10 });
+  const view = (to: number) => ({ from: to - 99, to });
+  const resumes = (to: number, strayed: boolean) => followsNewest(true, view(to), edge, null, 900, back(strayed));
+  // She dragged 100 px away and back and landed 12 px short (1.33 bars of extra blank): the next bar resumes.
+  assert.equal(resumes(6013 + 12 / 9, true), true, "12 px short, after straying: resumes");
+  assert.equal(resumes(6013 - 12 / 9, true), true, "12 px past, after straying: resumes");
+  assert.equal(resumes(6013 + 40 / 9, true), true, "40 px short (4.4 bars), after straying: resumes");
+  // The same position without a trip away is a drag she meant (PR 471): a bar or two stays.
+  assert.equal(resumes(6013 + 12 / 9, false), false, "12 px from the follow place, never strayed: hers");
+  assert.equal(resumes(6013 + 2, false), false, "two bars, never strayed: hers");
+  assert.equal(resumes(6013 - 1, false), false, "one bar the other way: hers");
+  // Still too far from the newest bar, or the newest bar not whole on screen: parked, the button is the way back.
+  assert.equal(resumes(6013 + 6, true), false, "6 bars short, past the slack: parked");
+  assert.equal(resumes(6003.5, true), true, "the newest bar whole at the right edge: resumes");
+  assert.equal(resumes(6003.4, true), false, "the newest bar cut by the right edge: parked");
+  assert.equal(inResumeWindow(view(6003), 6003, 10, 900), false);
+  assert.equal(resumes(5900, true), false, "the newest bar far off screen: she is reading the past, parked");
+  // A chart that does not follow never does.
+  assert.equal(followsNewest(false, view(6015), edge, null, 900, back(true)), false);
+  // Before the open it keeps waiting.
+  assert.equal(followsNewest(true, view(6015), edge, view(6015), 900, back(true)), false);
+});
+
+test("the resume window is 50 px of blank past the pad, at any zoom and plot width", () => {
+  // The newest bar is 6003 and the pad 10; `to` is the right edge for a view of `slots` bars on a `width` px plot.
+  const window = (slots: number, width: number, to: number) => inResumeWindow({ from: to - slots + 1, to }, 6003, 10, width);
+  for (const [slots, width] of [[78, 900], [200, 900], [400, 900], [78, 620], [200, 620], [400, 620]] as const) {
+    const slackBars = (slots * 50) / width;
+    assert.equal(window(slots, width, 6013 + slackBars - 0.05), true, `${slots} slots on ${width} px: just inside 50 px`);
+    assert.equal(window(slots, width, 6013 + slackBars + 0.05), false, `${slots} slots on ${width} px: just past 50 px`);
+    assert.equal(window(slots, width, 6003.5), true, `${slots} slots on ${width} px: the newest bar whole at the right edge`);
+    assert.equal(window(slots, width, 6003.4), false, `${slots} slots on ${width} px: the newest bar cut by the right edge`);
+  }
+});
+
+test("the strayed flag: set by a trip away, kept inside the window, cleared at the follow place and while the view waits before the open (F3)", () => {
+  const newest = 6003;
+  const edge = parkedEdge(null, newest, 10, null); // 6013
+  const slots = 78;
+  const width = 900; // 11.5 px a bar; 3 px is 0.26 bar and 50 px is 4.3 bars
+  const view = (to: number) => ({ from: to - slots + 1, to });
+  const step = (strayed: boolean, to: number, w = width) => nextStrayed(strayed, view(to), newest, 10, edge, w);
+  // Never strayed: a bar or two either way is hers and sets nothing.
+  assert.equal(step(false, edge), false);
+  assert.equal(step(false, edge + 2), false, "2 bars toward the blank");
+  assert.equal(step(false, edge - 2), false, "2 bars toward the past");
+  // A trip 20 bars out sets it, and coming back into the window keeps it (the next bar resumes).
+  assert.equal(step(false, edge - 20), true, "20 bars out");
+  assert.equal(step(true, edge - 3), true, "back inside the window, short of the follow place: kept");
+  // Stray, 3 px return, small drag, next bar: the return cleared it, so the small drag is hers and the next bar leaves it parked.
+  let flag = step(false, edge - 20);
+  flag = step(flag, edge + 1 / 11.5); // within 3 px of the follow place
+  assert.equal(flag, false, "3 px return clears it");
+  flag = step(flag, edge - 2); // a 2 bar drag toward the past
+  assert.equal(flag, false, "a small drag after the return does not set it");
+  assert.equal(followsNewest(true, view(edge - 2), edge, null, width, { strayed: flag, lastIndex: newest, rightPad: 10 }), false, "the next bar leaves it parked");
+  // Stray, then back into the window short of the follow place: the next bar resumes.
+  flag = step(step(false, edge - 20), edge - 3);
+  assert.equal(followsNewest(true, view(edge - 3), edge, null, width, { strayed: flag, lastIndex: newest, rightPad: 10 }), true, "the next bar resumes");
+  // Stray toward the blank (past the slack) sets it too.
+  assert.equal(step(false, edge + 10), true, "10 bars into the blank");
+  // A read at the follow place clears the flag, whatever it was.
+  assert.equal(step(true, edge), false, "at the follow place: cleared");
+  // A view that waits before the open is not strayed, though it was: a drag made there is hers, so the first bar cannot resume it.
+  assert.equal(nextStrayed(true, view(edge - 20), newest, 10, edge, width, true), false, "waiting before the open: cleared");
+  assert.equal(nextStrayed(true, view(edge - 20), newest, 10, edge, width), true, "the same view not waiting: still strayed");
+  assert.equal(followsNewest(true, view(edge - 2), edge, null, width, { strayed: false, lastIndex: newest, rightPad: 10 }), false, "the first bar leaves that drag where it is");
+  // A zoom while strayed that lands in the window keeps it; one that lands outside keeps it too (nothing clears it but the follow place).
+  assert.equal(nextStrayed(true, { from: edge - 40 + 1, to: edge - 2 }, newest, 10, edge, width), true, "zoomed in, in the window");
+  assert.equal(nextStrayed(true, { from: edge - 300 + 1, to: edge - 40 }, newest, 10, edge, width), true, "zoomed out, outside the window");
+  // The slack is pixels, so the same 2 bars is a slip on a narrow plot and a trip on a wide one.
+  assert.equal(step(false, edge + 2, 3000), true, "2 bars on a 3000 px plot is 77 px: a trip");
+  assert.equal(step(false, edge + 2, 620), false, "2 bars on a 620 px plot is 16 px: a slip");
 });
