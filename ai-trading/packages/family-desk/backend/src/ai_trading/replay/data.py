@@ -41,11 +41,11 @@ DAILY_BARS = 300
 EMBARGO = timedelta(minutes=15)
 # Decoded (symbol, day) inputs kept in memory: about 0.6 MB each (11 sessions x 960 extended-hours minutes = 10,560
 # rows; measured 0.59 MB of bars and 0.01 MB of daily). The warm-up (`replay/warm.py`) loads a running thread's NEXT
-# day beside the current one, so the cache holds two days of the universe (49 names) and of a thread's lanes (up to
-# about 10) for each of the two owners: 2 x 59 x 2 = 236, so 256, about 154 MB at most. A read past it re-decodes from
-# the blob cache, never from the provider.
-LRU_DAYS = 256
-GATE_WAIT_S = 30.0  # the longest a cold load waits for another loader of the same name (see `History.loading`)
+# day beside the current one: the warm set for 49 names plus a thread's lanes is about 55 entries a day, two days
+# 110, so 128 (about 77 MB at most, +38 MB over the old 64; the api container has a 512 MiB limit). A read past it
+# re-decodes from the blob cache, never from the provider.
+LRU_DAYS = 128
+GATE_WAIT_S = 8.0  # the longest a cold load waits for another loader of the same name: under the 10 s lock timeout
 _DAILY_LOOKBACK_DAYS = 460  # calendar days that hold 300 sessions with room for holidays
 _BARS_FEED = "sip"
 
@@ -159,8 +159,9 @@ class History:
         adjacent days share their lookback blobs.
 
         Invariant: a loader holds ONE symbol gate at a time (no loader calls another gated loader inside its own), so
-        gates cannot form a wait cycle. The wait is bounded: after `GATE_WAIT_S` the caller logs and loads on its own
-        (a duplicate fetch, never a stuck request). Callers that load cold data that is not behind a gate
+        gates cannot form a wait cycle. The wait is bounded at `GATE_WAIT_S` (8 s, under the API's 10 s `lock_timeout`,
+        since a request can wait here while it holds the thread row lock): then the caller logs once and loads on its
+        own (a duplicate fetch, never a stuck request). Callers that load cold data that is not behind a gate
         (`positions.split_events`' `daily_bars`, the Screen's `asof_frames`) are covered by blob-level
         `ON CONFLICT DO NOTHING` only."""
         with self._lock:

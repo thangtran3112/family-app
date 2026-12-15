@@ -14,6 +14,7 @@ from freestyle_world import at, control, jump, lane, mark, start
 from sqlalchemy import event, func, select, text, update
 from sqlalchemy.orm import sessionmaker
 
+from ai_trading.api.app import LOCK_TIMEOUT_MS
 from ai_trading.db.models import PracticeThread, ReplayBlob
 from ai_trading.replay import clock as clock_mod
 from ai_trading.replay import data as data_mod
@@ -243,6 +244,11 @@ def test_each_name_is_committed_before_the_next_is_loaded(db_engine, db_session,
     reader.close()
 
     assert seen["GAPPER"] == 0 and seen["SPLITTER"] > 0, seen  # GAPPER's rows were committed before SPLITTER was asked
+
+
+def test_the_gate_wait_is_shorter_than_the_lock_timeout() -> None:
+    """A request can wait on a gate while it holds the thread row lock: the wait must end before a lock timeout does."""
+    assert data_mod.GATE_WAIT_S * 1000 < LOCK_TIMEOUT_MS
 
 
 def test_the_gate_is_released_when_a_load_raises_and_a_wait_is_bounded(svc, monkeypatch, caplog) -> None:

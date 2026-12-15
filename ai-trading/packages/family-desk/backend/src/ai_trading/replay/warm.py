@@ -4,18 +4,17 @@
 A running thread's Screen poll settles the clock under the thread row lock, and the live Screen then reads every
 candidate's bars. When the clock enters a new data day (the next 9:30 ET open) those reads are cold: about 49 names of
 1-minute bars, their as-of daily frames and, for a held name, its split frame, all from the market-data bridge, while
-every other request on the thread waits `lock_timeout` and answers 503. Three things warm the day first:
+every other request on the thread waits `lock_timeout` and answers 503. `warm_tick`, on the API's background loop,
+fixes the natural crossing: for each running thread it projects the clock `AHEAD_S` of wall time ahead and, when that
+lands in another data day, loads that day first.
 
-- `warm_tick`, on the API's background loop: for each running thread it projects the clock `AHEAD_S` of wall time ahead
-  and, when that lands in another data day, loads that day.
-- `warm_for_jump`, called by `POST /threads/{id}/clock` before it takes the thread lock when the request carries a
-  `to` (a Jump, and Next open, which is a Jump): the target day is loaded first, so the lock is not held for it.
-- `warm_for_lane`, called by `POST /threads/{id}/lanes` before its lock: the new name's day.
+It reads the thread's rows by column (never an ORM entity of the thread), takes no thread lock, and commits after every
+step so no blob row stays uncommitted for a request to wait on. Names are the ones the live read uses: the lanes, then
+`plan.screen_names` (the scan's candidates and the plan's universe).
 
-All three read the thread's rows by column (never an ORM entity of the thread, so the locked re-read is fresh), take
-no thread lock, and commit after every step so no blob row stays uncommitted for a request to wait on. Names are the
-ones the live read uses: the lanes, then `plan.screen_names` (the scan's candidates and the plan's universe).
-Not covered: a thread idle while the API was down, whose catch-up settle crosses days nobody projected.
+Not covered: a user Jump or a new lane (user-initiated and rare: loading is expected, as before this change), a Jump
+across several data days (`_cross` reads each crossed day for a lane with a working order or a stop, under the lock),
+and a thread caught up after the API was down.
 """
 
 import logging
@@ -107,12 +106,11 @@ def warm_name(
     *,
     first_day: date | None = None,
     asof: bool = False,
-    respect_backoff: bool = True,
 ) -> None:
     """One name's day into the cache, committed after each step: its bars (`day_inputs`), with `first_day` the split
     frame a held name's settle reads, with `asof` the as-of daily frame the live Screen reads. A name without trades
     that day is skipped (the real read raises it); a failure backs the (symbol, day) off and is logged once."""
-    if respect_backoff and _backed_off(symbol, day):
+    if _backed_off(symbol, day):
         return
     try:
         store = svc.store_factory(db)
@@ -139,7 +137,7 @@ def warm_name(
         _failed(symbol, day, exc)
 
 
-def _warm_day(db: Session, svc: Services, thread_id: int, day: date, *, respect_backoff: bool) -> int:
+def _warm_day(db: Session, svc: Services, thread_id: int, day: date) -> int:
     """Warm `day` for the thread's lanes and screen names; the number of names loaded."""
     at = db.execute(select(PracticeThread.clock_at).where(PracticeThread.id == thread_id)).scalar_one_or_none()
     lanes, names = thread_names(db, thread_id)
@@ -149,56 +147,13 @@ def _warm_day(db: Session, svc: Services, thread_id: int, day: date, *, respect_
     first = positions_mod.data_day(_ts(at))
     loaded = 0
     for symbol in names:
-        if not respect_backoff or _pending(svc, symbol, day, lanes, names):
-            warm_name(
-                db,
-                svc,
-                symbol,
-                day,
-                first_day=first if symbol in lanes else None,
-                asof=True,
-                respect_backoff=respect_backoff,
-            )
+        if _pending(svc, symbol, day, lanes, names):
+            warm_name(db, svc, symbol, day, first_day=first if symbol in lanes else None, asof=True)
             loaded += 1
     return loaded
 
 
 # -- the entry points -------------------------------------------------------------------------------------------------
-
-
-def _owned_active(db: Session, user_id: int, thread_id: int) -> datetime | None:
-    """The thread's clock when it is hers, active and started, else None (the route's real call then answers)."""
-    row = db.execute(
-        select(PracticeThread.clock_at).where(
-            PracticeThread.id == thread_id,
-            PracticeThread.owner_user_id == user_id,
-            PracticeThread.status == "active",
-        )
-    ).first()
-    return None if row is None else row[0]
-
-
-def warm_for_jump(db: Session, svc: Services, user_id: int, thread_id: int, to: datetime) -> int:
-    """Before `POST /clock` with a `to`: load the data day of the target, so the move and the live reads that follow it
-    run on a warm day. Synchronous: she asked for the Jump, and the thread lock is free while it loads."""
-    clock = _owned_active(db, user_id, thread_id)
-    if clock is None or pd.Timestamp(to).tzinfo is None:
-        return 0
-    target = min(_ts(to), clock_mod.horizon(svc.now()))
-    if target <= _ts(clock):
-        return 0
-    return _warm_day(db, svc, thread_id, positions_mod.data_day(target), respect_backoff=False)
-
-
-def warm_for_lane(db: Session, svc: Services, user_id: int, thread_id: int, symbol: str) -> None:
-    """Before `POST /lanes`: the new name's bars for the thread's data day, only for a name the open would accept."""
-    clock = _owned_active(db, user_id, thread_id)
-    if clock is None:
-        return
-    lanes, names = thread_names(db, thread_id)
-    db.commit()
-    if symbol in names:
-        warm_name(db, svc, symbol, positions_mod.data_day(_ts(clock)), respect_backoff=False)
 
 
 def projected_day(thread: PracticeThread, svc: Services) -> date | None:
@@ -247,5 +202,5 @@ def warm_tick(db: Session, svc: Services) -> int:
     loaded = 0
     for _, _, thread_id, day in sorted(ready)[:MAX_THREADS]:
         _last_attempt[thread_id] = time.monotonic()
-        loaded += _warm_day(db, svc, thread_id, day, respect_backoff=True)
+        loaded += _warm_day(db, svc, thread_id, day)
     return loaded

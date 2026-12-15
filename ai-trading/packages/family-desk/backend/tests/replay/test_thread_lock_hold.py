@@ -25,7 +25,6 @@ from ai_trading.api.replay import get_services
 from ai_trading.db import lockwatch
 from ai_trading.db.engine import make_engine, make_session_factory
 from ai_trading.db.models import PracticeMark
-from ai_trading.replay import warm
 
 LOCK_TIMEOUT_MS = 3000
 BASE = "/api/desk/replay"
@@ -63,11 +62,8 @@ class SlowFirstLoad:
 
 @pytest.fixture
 def live(db_engine, db_session, svc, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
-    """The real `get_session` on `app.state.session_factory`, as in production, with a short `lock_timeout`. The Jump's
-    own warm-up (`warm_for_jump`) is off: it would take the slow cold load OUTSIDE the lock, and these tests need it
-    inside (the case the warm-up does not reach)."""
+    """The real `get_session` on `app.state.session_factory`, as in production, with a short `lock_timeout`."""
     monkeypatch.delenv("DESK_RUNTIME_DATABASE_URL", raising=False)
-    monkeypatch.setattr(warm, "warm_for_jump", lambda *args, **kwargs: 0)
     engine = make_engine(db_engine.url.render_as_string(hide_password=False), lock_timeout_ms=LOCK_TIMEOUT_MS)
     app.state.session_factory = make_session_factory(engine)
     app.dependency_overrides[get_services] = lambda: svc
