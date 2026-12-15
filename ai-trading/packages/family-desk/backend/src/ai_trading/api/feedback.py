@@ -24,7 +24,7 @@ from fastapi.routing import APIRoute
 from sqlalchemy.orm import Session
 
 from ai_trading import feedback as svc
-from ai_trading.api.auth import AuthedUser, get_current_user, get_session
+from ai_trading.api.auth import AuthedUser, SessionDep, get_current_user
 from ai_trading.api.problems import MAX_PROBLEMS
 from ai_trading.api.schemas.feedback import (
     FeedbackCreateIn,
@@ -189,7 +189,7 @@ def list_feedback(
     sort: svc.Sort = "newest",
     limit: int = Query(default=50, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
-    db: Session = Depends(get_session),
+    db: Session = SessionDep,
 ) -> dict[str, Any]:
     """The dashboard: reports newest first by default, and the counts per status over the whole log. `limit` guards the
     answer; the Desk shows one scrolling list."""
@@ -200,7 +200,7 @@ def list_feedback(
 def create_feedback(
     body: FeedbackCreateIn,
     user: AuthedUser = Depends(get_current_user),
-    db: Session = Depends(get_session),
+    db: Session = SessionDep,
 ) -> dict[str, Any]:
     """File a bug or a feature request. The screenshots are the caller's own staged files, named by id."""
     return _call(
@@ -227,7 +227,7 @@ def create_feedback(
 def stage_screenshot(
     upload: Upload = Depends(_upload),
     user: AuthedUser = Depends(get_current_user),
-    db: Session = Depends(get_session),
+    db: Session = SessionDep,
 ) -> dict[str, Any]:
     """Stage a screenshot before the report exists, so the form can show the upload before Send. Staged files older
     than 24 hours are deleted by this route on its next call; a user holds at most six."""
@@ -247,7 +247,7 @@ def stage_screenshot(
 def get_screenshot(
     attachment_id: int,
     user: AuthedUser = Depends(get_current_user),
-    db: Session = Depends(get_session),
+    db: Session = SessionDep,
 ) -> Response:
     """The bytes. A staged file is its uploader's alone; an attached one is every signed-in user's."""
     content_type, payload = _call(svc.read_attachment, db, attachment_id, user.id)
@@ -266,14 +266,14 @@ def get_screenshot(
 def remove_staged_screenshot(
     attachment_id: int,
     user: AuthedUser = Depends(get_current_user),
-    db: Session = Depends(get_session),
+    db: Session = SessionDep,
 ) -> None:
     """Remove one of the caller's own staged screenshots (the form's Remove). A file already on a report stays: 409."""
     _call(svc.delete_staged, db, attachment_id, user.id)
 
 
 @router.get("/{report_id}", response_model=FeedbackDetailOut)
-def get_feedback(report_id: int, db: Session = Depends(get_session)) -> dict[str, Any]:
+def get_feedback(report_id: int, db: Session = SessionDep) -> dict[str, Any]:
     return _call(svc.detail, db, report_id)
 
 
@@ -282,7 +282,7 @@ def patch_feedback(
     report_id: int,
     body: FeedbackPatchIn,
     user: AuthedUser = Depends(get_current_user),
-    db: Session = Depends(get_session),
+    db: Session = SessionDep,
 ) -> dict[str, Any]:
     """The owner moves a report between statuses (`status`, with `fix_ref`, `duplicate_of` or `note` where the status
     needs them); the filer edits her own report while it is open. One request does one of the two."""
@@ -317,7 +317,7 @@ def add_screenshot(
     report_id: int,
     upload: Upload = Depends(_upload),
     user: AuthedUser = Depends(get_current_user),
-    db: Session = Depends(get_session),
+    db: Session = SessionDep,
 ) -> dict[str, Any]:
     """Add a screenshot to an existing report: the filer or the owner, up to six in all."""
     return _call(svc.add_attachment, db, report_id, _actor(user), upload.filename, upload.data, _now())

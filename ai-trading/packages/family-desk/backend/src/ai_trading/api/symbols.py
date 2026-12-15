@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from ai_trading.api.auth import AuthedUser, get_current_user, get_session
+from ai_trading.api.auth import AuthedUser, SessionDep, get_current_user
 from ai_trading.api.schemas.platform import SymbolSearchOut
 from ai_trading.db.models import UniverseSymbol, Watchlist, WatchlistItem
 from ai_trading.mvp_stub import stub_enabled, world
@@ -17,7 +17,7 @@ def search_symbols(
     q: str = Query(min_length=1),
     limit: int = Query(default=8, ge=1, le=20),
     user: AuthedUser = Depends(get_current_user),
-    session: Session = Depends(get_session),
+    session: Session = SessionDep,
 ) -> list[SymbolSearchOut]:
     term = q.strip()
     if not term:

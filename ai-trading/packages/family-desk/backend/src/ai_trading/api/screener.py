@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
-from ai_trading.api.auth import AuthedUser, get_current_user, get_session
+from ai_trading.api.auth import AuthedUser, SessionDep, get_current_user
 from ai_trading.api.problems import problems_from_validation_error
 from ai_trading.api.schemas.screener import (
     ScreenerFilterCreate,
@@ -120,9 +120,7 @@ def _run_once(session: Session, view: FilterView, now: datetime) -> None:
 
 
 @router.get("/filters", response_model=list[ScreenerFilterOut])
-def list_filters(
-    user: AuthedUser = Depends(get_current_user), session: Session = Depends(get_session)
-) -> list[dict[str, Any]]:
+def list_filters(user: AuthedUser = Depends(get_current_user), session: Session = SessionDep) -> list[dict[str, Any]]:
     if stub_enabled():
         return stub.filter_list()
     now = datetime.now(UTC)
@@ -134,7 +132,7 @@ def list_filters(
 def create_filter(
     body: ScreenerFilterCreate,
     user: AuthedUser = Depends(get_current_user),
-    session: Session = Depends(get_session),
+    session: Session = SessionDep,
 ) -> dict[str, Any]:
     spec = _validated_spec(body.spec) if body.spec is not None else None
     if stub_enabled():
@@ -157,7 +155,7 @@ def create_filter(
 
 @router.get("/filters/{filter_id}", response_model=ScreenerFilterDetailOut)
 def get_filter(
-    filter_id: int, user: AuthedUser = Depends(get_current_user), session: Session = Depends(get_session)
+    filter_id: int, user: AuthedUser = Depends(get_current_user), session: Session = SessionDep
 ) -> dict[str, Any]:
     if stub_enabled():
         return stub.filter_detail(_stub_filter(filter_id))
@@ -169,7 +167,7 @@ def update_filter(
     filter_id: int,
     body: ScreenerFilterUpdate,
     user: AuthedUser = Depends(get_current_user),
-    session: Session = Depends(get_session),
+    session: Session = SessionDep,
 ) -> dict[str, Any]:
     spec = _validated_spec(body.spec)
     if stub_enabled():
@@ -194,7 +192,7 @@ def update_filter(
 
 @router.delete("/filters/{filter_id}", status_code=204, response_model=None)
 def delete_filter(
-    filter_id: int, user: AuthedUser = Depends(get_current_user), session: Session = Depends(get_session)
+    filter_id: int, user: AuthedUser = Depends(get_current_user), session: Session = SessionDep
 ) -> Response:
     if stub_enabled():
         row = _stub_filter(filter_id)
@@ -216,7 +214,7 @@ def get_results(
     filter_id: int,
     session_name: ScreenerSession | None = Query(default=None, alias="session"),
     user: AuthedUser = Depends(get_current_user),
-    session: Session = Depends(get_session),
+    session: Session = SessionDep,
 ) -> dict[str, Any]:
     """The filter's newest stored run. Before its first run it answers 200 with no matches and an
     `unavailable` stamp (no `as_of`), so the screen can say "Waiting for the first scan" without an error."""
@@ -260,7 +258,7 @@ def get_results(
 def preview(
     body: ScreenerPreviewIn,
     user: AuthedUser = Depends(get_current_user),
-    session: Session = Depends(get_session),
+    session: Session = SessionDep,
 ) -> dict[str, Any]:
     """Evaluate an unsaved spec over the stored universe, never a provider, within `PREVIEW_BUDGET_SECONDS`.
     Over budget it answers `matches_total: null` and no `top` (a partial ranking would mislead)."""
@@ -282,7 +280,7 @@ def preview(
 
 
 @router.get("/universe", response_model=ScreenerUniverseOut)
-def get_universe(session: Session = Depends(get_session)) -> dict[str, Any]:
+def get_universe(session: Session = SessionDep) -> dict[str, Any]:
     if stub_enabled():
         return stub.universe()
     counts = service.universe_counts(session)
