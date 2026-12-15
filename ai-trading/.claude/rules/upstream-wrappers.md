@@ -2,6 +2,8 @@
 paths:
   - "deploy/upstream/**"
   - "packages/vibe-trading/**"
+  - "deploy/ci/smoke-test.sh"
+  - "deploy/ci/test-vibe-overlay.sh"
 ---
 
 # ai-trading Vibe wrapper rules

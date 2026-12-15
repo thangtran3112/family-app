@@ -5,16 +5,17 @@ paths:
 
 # Family Desk Practice rules
 
-Paths in `paths:` are relative to `ai-trading/`. These are owner decisions for the Family Desk Practice replay. ADR-0025 (accepted 2026-11-03) supersedes ADR-0023 whole and replaces the day-trade model with one freestyle thread. Where an ADR records a decision, it is cited; owner decisions with no ADR say so.
+Paths in `paths:` are relative to `ai-trading/`. These are owner decisions for the Family Desk Practice replay. ADR-0016 is `proposed`, not accepted: where a rule rests on it, the rule says so. ADR-0025 (accepted 2026-11-03) supersedes ADR-0023 whole and replaces the day-trade model with one freestyle thread. Where an ADR records a decision, it is cited; owner decisions with no ADR say so.
 
 ## Keyboard
 
-- The Practice replay has no keyboard shortcuts: no key map, no key legend, no `aria-keyshortcuts`, no key chips on buttons. Owner decision, no ADR.
-- Escape may still close a popover, dialog or form, and leave full screen.
+- The Practice replay has no keyboard shortcuts: no key map, no key legend, no `?` overlay, no key chips on buttons, no `aria-keyshortcuts` (ADR-0020, "No keyboard shortcuts anywhere in Practice"). Clickable Buy, Sell, Close, Stop and Note buttons stay: "they are controls, not shortcuts" (ADR-0020).
+- Escape still leaves full screen, and closes the stock Peek drawer: "Escape/Close/scrim close it" (ADR-0020).
 
 ## Indicators and chart
 
 - The replay's left rail shows the technical indicators: RSI 14, MACD 12/26/9, VWAP, EMA 9/21. They are the server's causal values at the thread time, from the same cut as the bars (ADR-0022, invariants 4 and 6). The browser lines them up with the bars and computes nothing (`frontend/lib/replay/serverIndicators.ts`). No value may use a bar past the revealed one.
+- Conflict, unresolved: ADR-0020 (accepted 2026-11-01) says the left rail is computed in the browser by `buildChartSeries` over the bars the server has revealed, not from the live Technicals endpoint. ADR-0022 and `serverIndicators.ts` say the server computes them. The owner decides which holds.
 - The chart has no time control. ADR-0025 removes "the chart JumpMenu, 'To the next signal', standalone 'Replay again'". Time moves only at the thread, on its Summary: Play, Pause, speed, Jump and Next open (`frontend/components/practice/hub/ThreadClockPanel.tsx`).
 - The chart library is lightweight-charts 5.2.0 (`frontend/package.json`). It clamps `setVisibleLogicalRange` so that two bars stay on screen (`frontend/lib/chart-data.ts`, `pinnedRange`). A new bar hands every series its whole data again, so a long series is cut into runs with `ChunkedSeries` (`frontend/lib/chart-chunks.ts`).
 
@@ -27,14 +28,14 @@ Paths in `paths:` are relative to `ai-trading/`. These are owner decisions for t
 - Positions persist. A position changes only by your explicit Close, Sell or Buy, a resting order you placed filling, or a corporate-action restatement. The clock, a Jump, Next open, pause, logout and thread close close nothing (ADR-0025, "Positions persist").
 - Resting orders fill as the clock crosses them, including across days inside a Jump (ADR-0025, "Resting orders fill eagerly").
 - No day apparatus: no day list, no End day, no Skip day, no per-day review. ADR-0025 deletes "the block of days ... per-day review ... the practice window, 'Pass/skipped day'". `frontend/e2e/desk/hub-helpers.ts` asserts the Summary has "no End day, Skip day, Swing, hand-over or numbered day".
-- No practice guidance, prompts or coaching (ADR-0018, amendment 2026-11-02; ADR-0016, "No coaching"). The five-trade day cap is gone (ADR-0016). System capacity is separate: `MAX_ACTIVE_THREADS = 10` counts all threads, and the 49-name cap applies to the Screen and to names a thread holds (ADR-0025, "Capacity restated").
+- No practice guidance, prompts or coaching (ADR-0018, amendment 2026-11-02). ADR-0016 (proposed) says "No coaching" and removes the five-trade day cap. System capacity is separate: `MAX_ACTIVE_THREADS = 10` counts all threads, and the 49-name cap applies to the Screen and to names a thread holds (ADR-0025, "Capacity restated").
 
 ## Orders
 
-- The Practice ticket has two order routes only: `POST /api/desk/replay/sessions/{id}/orders` and `DELETE /api/desk/replay/sessions/{id}/orders/{order_id}` (ADR-0016; `PRACTICE_ORDER_ROUTES` in `backend/tests/api/test_mvp_routes.py`).
-- The order guards fail on any new order route or control: the route guard in `backend/tests/api/test_mvp_routes.py` and the order-control guard in `frontend/e2e/desk/guards.spec.ts`. Read ADR-0016 before you add UI near the ticket.
-- Time in force is GTC (default) or Day. A Day order expires at the extended close of its placement session. A closing order is reduce-only (ADR-0025, "Order lifetime (amends ADR-0016)").
-- Cash is the only trading size rule. An entry is refused only when its notional is more than the free cash (ADR-0016, "One size rule: cash").
+- The code enforces two Practice order routes only: `POST /api/desk/replay/sessions/{id}/orders` and `DELETE /api/desk/replay/sessions/{id}/orders/{order_id}` (`PRACTICE_ORDER_ROUTES` in `backend/tests/api/test_mvp_routes.py`). ADR-0016 is proposed.
+- The route guard `test_no_route_can_place_preview_or_name_an_order_a_position_or_a_broker` (`backend/tests/api/test_mvp_routes.py`) fails on any `/api/desk` route whose path contains "order", "position" or "broker", except the watchlist reorder route and those two. The order-control guard in `frontend/e2e/desk/guards.spec.ts` fails on operable order controls. Read both guards before you add UI near the ticket.
+- Time in force is GTC (default) or Day. A Day order expires at the extended close of its placement session. A closing order is reduce-only (ADR-0025, accepted, "Order lifetime (amends ADR-0016)"; ADR-0016 itself is proposed).
+- Cash is the only trading size rule in the code: `check_buying_power` in `backend/src/ai_trading/replay/positions.py` refuses a fill only when `shares * price > free_cash_usd` (ADR-0016, proposed, "One size rule: cash").
 
 ## Gates
 
