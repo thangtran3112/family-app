@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { attachPinchZoom, chartTime, candlestickData, changedFrom, currentValue, followsNewest, parkedEdge, lineData, pinchFactor, pinnedRange, rightOffsetOption, syncSeries, syncSeriesSteps, valueRuns, zoomedRange, type ChartBar, type SeriesFed } from "./chart-data.ts";
+import { attachPinchZoom, chartTime, candlestickData, changedFrom, currentValue, followsNewest, inResumeWindow, parkedEdge, lineData, pinchFactor, pinnedRange, rightOffsetOption, syncSeries, syncSeriesSteps, valueRuns, zoomedRange, type ChartBar, type SeriesFed } from "./chart-data.ts";
 
 test("date-only chart times stay business days without an ET date shift", () => {
   assert.deepEqual(chartTime("2026-10-16"), { year: 2026, month: 10, day: 16 });
@@ -630,4 +630,30 @@ test("a view zoomed in to two or three bars is hers once she moves it by a few p
   assert.equal(edge3, 6004);
   assert.equal(followsNewest(true, three, edge3, null, 900), true);
   assert.equal(followsNewest(true, { from: 6002 - 0.44, to: 6004 - 0.44 }, edge3, null, 900), false, "dragged 0.44 bar (132 px): hers");
+});
+
+test("a view she dragged back to the newest bar resumes the follow when it lands a few px short, but only if it had strayed (F3)", () => {
+  // 100 slots on 900 px: 9 px a bar. Newest bar 6003, pad 10: the follow's right edge is 6013.
+  const edge = parkedEdge(null, 6003, 10, null);
+  const back = (strayed: boolean) => ({ strayed, lastIndex: 6003, rightPad: 10 });
+  const view = (to: number) => ({ from: to - 99, to });
+  const resumes = (to: number, strayed: boolean) => followsNewest(true, view(to), edge, null, 900, back(strayed));
+  // She dragged 100 px away and back and landed 12 px short (1.33 bars of extra blank): the next bar resumes.
+  assert.equal(resumes(6013 + 12 / 9, true), true, "12 px short, after straying: resumes");
+  assert.equal(resumes(6013 - 12 / 9, true), true, "12 px past, after straying: resumes");
+  assert.equal(resumes(6013 + 40 / 9, true), true, "40 px short (4.4 bars), after straying: resumes");
+  // The same position without a trip away is a drag she meant (PR 471): a bar or two stays.
+  assert.equal(resumes(6013 + 12 / 9, false), false, "12 px from the follow place, never strayed: hers");
+  assert.equal(resumes(6013 + 2, false), false, "two bars, never strayed: hers");
+  assert.equal(resumes(6013 - 1, false), false, "one bar the other way: hers");
+  // Still too far from the newest bar, or the newest bar not whole on screen: parked, the button is the way back.
+  assert.equal(resumes(6013 + 6, true), false, "6 bars short, past the slack: parked");
+  assert.equal(resumes(6003.5, true), true, "the newest bar whole at the right edge: resumes");
+  assert.equal(resumes(6003.4, true), false, "the newest bar cut by the right edge: parked");
+  assert.equal(inResumeWindow(view(6003), 6003, 10), false);
+  assert.equal(resumes(5900, true), false, "the newest bar far off screen: she is reading the past, parked");
+  // A chart that does not follow never does.
+  assert.equal(followsNewest(false, view(6015), edge, null, 900, back(true)), false);
+  // Before the open it keeps waiting.
+  assert.equal(followsNewest(true, view(6015), edge, view(6015), 900, back(true)), false);
 });

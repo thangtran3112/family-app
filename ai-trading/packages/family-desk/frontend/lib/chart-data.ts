@@ -483,11 +483,34 @@ export const PARKED_TOLERANCE_PX = 3;
  * for every zoom and every scroll toward the blank, so each new bar snapped them back). Parked, it goes with the newest bar from the first session bar
  * on, whatever the data came from (the clock's Play, a Pause in another window, the clock route: D-195).
  */
-export function followsNewest(follow: boolean, visible: LogicalRange | null, parkedTo: number, waiting: LogicalRange | null, widthPx: number): boolean {
+export function followsNewest(
+  follow: boolean,
+  visible: LogicalRange | null,
+  parkedTo: number,
+  waiting: LogicalRange | null,
+  widthPx: number,
+  back?: { strayed: boolean; lastIndex: number; rightPad: number },
+): boolean {
   if (!follow || waiting !== null) return false;
   if (visible === null) return true;
   const slots = visible.to - visible.from + 1;
-  return Math.abs(visible.to - parkedTo) <= (PARKED_TOLERANCE_PX * slots) / Math.max(1, widthPx);
+  if (Math.abs(visible.to - parkedTo) <= (PARKED_TOLERANCE_PX * slots) / Math.max(1, widthPx)) return true;
+  return back !== undefined && back.strayed && inResumeWindow(visible, back.lastIndex, back.rightPad);
+}
+
+/**
+ * How many bars past the follow pad a returning view may still be, and resume. She drags back to the newest bar by hand and lands a few pixels
+ * off the old place; no hand lands within 3 px, so the exact rule left the view parked and the live bar crept one bar a minute to the right
+ * edge. 5 bars is about 45 px at 90 bars on 900 px: a slip of 10 to 30 px resumes, and a view that still shows more blank than that has not
+ * come back. It applies only to a view that had strayed beyond it (`inResumeWindow`): a view she moved a bar or two from the follow place, and
+ * never took farther, is hers, as PR 471 settled.
+ */
+export const RESUME_SLACK_BARS = 5;
+
+/** The newest bar is whole on screen (its right half-bar is in view) and no more than the pad plus `RESUME_SLACK_BARS` of blank lies right of it. */
+export function inResumeWindow(visible: LogicalRange, lastIndex: number, rightPad: number): boolean {
+  const gap = visible.to - lastIndex;
+  return gap >= 0.5 && gap <= rightPad + RESUME_SLACK_BARS;
 }
 
 /**

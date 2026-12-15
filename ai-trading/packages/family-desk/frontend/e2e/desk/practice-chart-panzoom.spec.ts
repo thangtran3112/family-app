@@ -160,6 +160,62 @@ for (const clock of ["paused", "running at 10x"] as const) {
   });
 }
 
+test("a view dragged back to the newest bar a little short of its place resumes the follow; one left far short shows Latest, which resumes it (F3)", async ({ page, context }) => {
+  test.setTimeout(300_000);
+  await prepareDesk(context);
+  const threadId = await createThreadByApi(context, { interval: "5m" });
+  const sessionId = await openLaneByApi(context, threadId, SYMBOL);
+  await openDesk(page, `/practice/replay?id=${sessionId}`);
+  await expect(page.getByRole("heading", { name: SYMBOL, level: 1 })).toBeVisible();
+  await expect(page.getByTestId("thread-clock-time")).toContainText("9:30:00");
+  await stepBar(page, 2);
+  const latest = page.getByRole("button", { name: "Latest", exact: true });
+  const plot = (await page.locator("section[aria-label$='market chart'] canvas").first().boundingBox())!;
+  await expect.poll(async () => (await readCandles(page)).right, { message: "following: the newest candle is near the right edge", timeout: 20_000 }).toBeGreaterThan(0.8);
+  await drawn(page);
+  const home = (await readCandles(page)).right;
+  await expect(latest, "following: no Latest button").toBeHidden();
+
+  const drag = async (dx: number) => {
+    const from = plot.x + plot.width * (dx < 0 ? 0.7 : 0.3);
+    const y = plot.y + plot.height / 3;
+    await page.mouse.move(from, y);
+    await page.mouse.down();
+    await page.mouse.move(from + dx, y, { steps: 12 });
+    await page.mouse.up();
+    await drawn(page);
+  };
+
+  // Drag 100 px toward the blank space and back, but 40 px short: no hand lands within 3 px of the old place. The next bars still follow.
+  await drag(-100);
+  await expect(latest, "parked: Latest shows").toBeVisible();
+  await expect(latest, "a control, not a shortcut").not.toHaveAttribute("aria-keyshortcuts", /.+/);
+  await drag(60);
+  await stepBar(page, 3);
+  await drawn(page);
+  const slipped = await readCandles(page);
+  expect(Math.abs(slipped.right - home), "40 px short: the next bar put the newest candle back at its place").toBeLessThan(0.02);
+  await expect(latest, "following again: no Latest button").toBeHidden();
+
+  // Drag 200 px away and back 100 px: the view is parked well short of the newest bar. The newest candle stays in the plot and Latest shows.
+  await drag(-200);
+  await drag(100);
+  const short = await readCandles(page);
+  await stepBar(page, 3);
+  await drawn(page);
+  const after = await readCandles(page);
+  expect(after.right, "parked: the newest candle stays inside the plot").toBeLessThan(0.999);
+  expect(after.right, "parked: the newest candle crept right").toBeGreaterThan(short.right);
+  await expect(latest, "parked: Latest shows").toBeVisible();
+  await latest.click();
+  await expect(latest, "Latest resumes the follow").toBeHidden();
+  await drawn(page);
+  expect(Math.abs((await readCandles(page)).right - home)).toBeLessThan(0.02);
+  await stepBar(page);
+  await drawn(page);
+  expect(Math.abs((await readCandles(page)).right - home), "the next bar goes with the view").toBeLessThan(0.02);
+});
+
 test("a 5m lane with fewer pre-open bars than its first draw follows the newest bar from the first session bar on", async ({ page, context }) => {
   test.setTimeout(240_000);
   // The stub's lane has ten sessions of lookback; keep the pre-market of the day only (04:00 ET on, 66 bars of 5m: fewer than the 78 of a first draw), as a name with a short history has.
