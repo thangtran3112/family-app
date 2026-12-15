@@ -11,8 +11,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { calcVWAPWithGaps } from "./indicators-with-gaps.ts";
-import { calcEMA, calcMACD, calcRSI, calcVWAP } from "./indicators.ts";
+import { calcATRWithGaps, calcBOLLWithGaps, calcStochasticWithGaps, calcVWAPWithGaps } from "./indicators-with-gaps.ts";
+import { calcATR, calcBOLL, calcEMA, calcMA, calcMACD, calcRSI, calcStochastic, calcVWAP } from "./indicators.ts";
 
 type Pinned = [index: number, value: number];
 const golden = JSON.parse(readFileSync(new URL("../../contracts/fixtures/indicator-golden-v1/golden.json", import.meta.url), "utf8")) as {
@@ -187,4 +187,141 @@ test("real TSLA minute VWAP matches the independent loop, restarting at the 09-2
   const open = bars.findIndex((bar) => bar.t === "2026-09-25T13:30:00Z");
   near(calcVWAP(bars)[open], (bars[open]!.h + bars[open]!.l + bars[open]!.c) / 3, 1e-12); // its own typical price
   assert.ok(bars.slice(0, open).filter((bar) => !bar.ext).length === 20 && bars.filter((bar) => bar.ext).length === 40);
+});
+
+// ---- SMA 50 / 100 / 200, Stochastic, ATR 14 on the real daily bars: TA-Lib at the last bar, and the ATR warm-up from the independent loop ----
+const highs = golden.daily.rows.map((row) => row[1]);
+const lows = golden.daily.rows.map((row) => row[2]);
+
+test("real TSLA daily SMA 50, 100 and 200 match TA-Lib at the last bar and start at bar 49, 99 and 199", () => {
+  for (const [period, key] of [[50, "sma_50"], [100, "sma_100"], [200, "sma_200"]] as const) {
+    const sma = calcMA(closes, period);
+    near(last(sma), golden.daily_last[key]!, 1e-9, `SMA ${period}`);
+    assert.equal(sma.findIndex((value) => value !== null), period - 1, `SMA ${period} first bar`);
+  }
+});
+
+test("real TSLA daily Stochastic (14, 3, 3) and ATR 14 match TA-Lib at the last bar, and the ATR warm-up matches the loop", () => {
+  const stoch = calcStochastic(highs, lows, closes, 14, 3, 3);
+  near(last(stoch.k), golden.daily_last.stoch_k!, 1e-9, "Stochastic %K");
+  near(last(stoch.d), golden.daily_last.stoch_d!, 1e-9, "Stochastic %D");
+  const atr = calcATR(highs, lows, closes, 14);
+  near(last(atr), golden.daily_last.atr_14!, 1e-9, "ATR 14");
+  for (const [index, expected] of golden.daily_warmup.atr_14!) near(atr[index], expected, 1e-9, `ATR 14 bar ${index}`);
+  assert.equal(atr.findIndex((value) => value !== null), 13);
+});
+
+// ---- Bollinger Bands, and the same indicators on one fixed 20-bar series: hand-computed ----
+// Every number below is worked from the textbook formula on these integers, not read off the code under test.
+//   bar:   0  1  2  3  4  5  6  7  8  9 10 11 12 13 14 15 16 17 18 19
+const H = [10, 11, 12, 11, 13, 14, 13, 15, 16, 15, 14, 16, 17, 18, 17, 16, 18, 19, 18, 20];
+const L = [8, 9, 10, 9, 11, 12, 11, 13, 14, 13, 12, 14, 15, 16, 15, 14, 16, 17, 16, 18];
+const C = [9, 10, 11, 10, 12, 13, 12, 14, 15, 14, 13, 15, 16, 17, 16, 15, 17, 18, 17, 19];
+
+test("SMA 50 and SMA 200 start only when 50 and 200 closes exist, and are the plain mean of the last N closes", () => {
+  const ramp = Array.from({ length: 210 }, (_, i) => i + 1); // closes 1..210
+  const sma50 = calcMA(ramp, 50);
+  const sma200 = calcMA(ramp, 200);
+  assert.ok(sma50.slice(0, 49).every((value) => value === null) && sma200.slice(0, 199).every((value) => value === null));
+  near(sma50[49], 25.5, 1e-12); // (1 + ... + 50) / 50 = 1275 / 50
+  near(sma200[199], 100.5, 1e-12); // 20100 / 200
+  near(sma200[209], 110.5, 1e-12); // mean of 11..210 = (11 + 210) / 2
+});
+
+test("Bollinger (5, 2): middle = mean of 5 closes, bands = middle +- 2 population standard deviations (divide by N, not N - 1)", () => {
+  // Bar 4 closes 9,10,11,10,12: mean 10.4, variance (1.96 + 0.16 + 0.36 + 0.16 + 2.56) / 5 = 1.04, sd = sqrt(1.04) = 1.0198039.
+  // Bar 7 closes 10,12,13,12,14: mean 12.2, variance (4.84 + 0.04 + 0.64 + 0.04 + 3.24) / 5 = 1.76, sd = sqrt(1.76) = 1.3266499.
+  const { upper, mid, lower } = calcBOLL(C, 5, 2);
+  assert.ok(mid.slice(0, 4).every((value) => value === null) && upper.slice(0, 4).every((value) => value === null));
+  near(mid[4], 10.4, 1e-12);
+  near(upper[4], 12.4396078, 1e-7); // 10.4 + 2 * 1.0198039
+  near(lower[4], 8.3603922, 1e-7);
+  near(mid[7], 12.2, 1e-12);
+  near(upper[7], 14.8532998, 1e-7); // 12.2 + 2 * 1.3266499
+  near(lower[7], 9.5467002, 1e-7);
+  // A sample deviation (divide by N - 1) would give sd 1.1401754 at bar 4 and put the upper band at 12.6803509: the bands are not that.
+  assert.ok(Math.abs(upper[4]! - (10.4 + 2 * Math.sqrt(5.2 / 4))) > 0.2);
+});
+
+test("Bollinger (20, 2) on the real daily bars: the middle is the SMA 20 TA-Lib reports and the bands are symmetric about it", () => {
+  const { upper, mid, lower } = calcBOLL(closes, 20, 2);
+  near(last(mid), golden.daily_last.sma_20!, 1e-9, "middle band");
+  near(last(upper)! - last(mid)!, last(mid)! - last(lower)!, 1e-9, "symmetric");
+  // Population deviation of the last 20 closes, from the definition.
+  const window = closes.slice(-20);
+  const mean = window.reduce((sum, value) => sum + value, 0) / 20;
+  near(last(upper), mean + 2 * Math.sqrt(window.reduce((sum, value) => sum + (value - mean) ** 2, 0) / 20), 1e-9, "upper band");
+  assert.equal(mid.findIndex((value) => value !== null), 19);
+});
+
+test("Stochastic (14, 3, 3): raw %K, slow %K = mean of 3 raw, %D = mean of 3 slow %K", () => {
+  // Bar 13: highest high of bars 0-13 is 18, lowest low 8, close 17: raw = 100 * (17 - 8) / (18 - 8) = 90.
+  // Bar 14: bars 1-14 high 18, low 9, close 16: 100 * 7 / 9.   Bar 15: bars 2-15 high 18, low 9, close 15: 100 * 6 / 9.
+  // Slow %K at bar 15 = (90 + 700 / 9 + 600 / 9) / 3 = 2110 / 27 = 78.148148. Raw at bars 16..19: 88.889, 87.5, 75, 88.889.
+  const { k, d } = calcStochastic(H, L, C, 14, 3, 3);
+  assert.ok(k.slice(0, 15).every((value) => value === null), "slow %K starts at bar 15 (14 + 3 - 1 bars)");
+  assert.ok(d.slice(0, 17).every((value) => value === null), "%D starts at bar 17 (14 + 3 + 3 - 2 bars)");
+  near(k[15], 2110 / 27, 1e-12);
+  near(k[16], 77.7777778, 1e-7); // (700/9 + 600/9 + 800/9) / 3
+  near(k[17], 81.0185185, 1e-7); // (600/9 + 800/9 + 87.5) / 3
+  near(k[18], 83.7962963, 1e-7);
+  near(k[19], 83.7962963, 1e-7);
+  near(d[17], 78.9814815, 1e-7); // (k15 + k16 + k17) / 3
+  near(d[18], 80.8641975, 1e-7);
+  near(d[19], 82.8703704, 1e-7);
+});
+
+test("Stochastic with no range reads 50, and fewer bars than the lookback read unknown", () => {
+  const flat = new Array(20).fill(5);
+  assert.equal(last(calcStochastic(flat, flat, flat, 14, 3, 3).k), 50);
+  assert.ok(calcStochastic(H.slice(0, 13), L.slice(0, 13), C.slice(0, 13), 14, 3, 3).k.every((value) => value === null));
+});
+
+test("ATR 14 is Wilder's: the mean of the first 14 true ranges at bar 13, then (previous * 13 + TR) / 14", () => {
+  // TR = max(high, prior close) - min(low, prior close); bar 0 is high - low. Here TR = 2 except 3 at bars 4, 7, 11, 16 and 19.
+  // Bar 13 = (2 * 11 + 3 * 3) / 14 = 31 / 14 = 2.2142857. Bar 14 = (31 / 14 * 13 + 2) / 14.
+  const atr = calcATR(H, L, C, 14);
+  assert.ok(atr.slice(0, 13).every((value) => value === null));
+  near(atr[13], 31 / 14, 1e-12);
+  near(atr[14], ((31 / 14) * 13 + 2) / 14, 1e-12);
+  near(atr[14], 2.1989796, 1e-7);
+  near(atr[16], 2.2429977, 1e-7); // a TR of 3 at bar 16
+  near(atr[19], 2.2659861, 1e-7);
+});
+
+test("ATR counts a gap: a bar that opens above the prior close takes its range from that close", () => {
+  // Bar 1: TR = max(30, 9) - min(28, 9) = 21, not high - low (2). With period 2: ATR(bar 1) = (2 + 21) / 2.
+  assert.deepEqual(calcATR([10, 30], [8, 28], [9, 29], 2), [null, 11.5]);
+});
+
+test("no look-ahead: every new indicator at bar i is the same whether or not later bars exist", () => {
+  const cut = 17;
+  const full = { boll: calcBOLL(C, 5, 2), stoch: calcStochastic(H, L, C), atr: calcATR(H, L, C), sma: calcMA(C, 5) };
+  const part = { boll: calcBOLL(C.slice(0, cut), 5, 2), stoch: calcStochastic(H.slice(0, cut), L.slice(0, cut), C.slice(0, cut)), atr: calcATR(H.slice(0, cut), L.slice(0, cut), C.slice(0, cut)), sma: calcMA(C.slice(0, cut), 5) };
+  assert.deepEqual(part.boll.upper, full.boll.upper.slice(0, cut));
+  assert.deepEqual(part.boll.lower, full.boll.lower.slice(0, cut));
+  assert.deepEqual(part.stoch.k, full.stoch.k.slice(0, cut));
+  assert.deepEqual(part.stoch.d, full.stoch.d.slice(0, cut));
+  assert.deepEqual(part.atr, full.atr.slice(0, cut));
+  assert.deepEqual(part.sma, full.sma.slice(0, cut));
+});
+
+test("with gaps, Bollinger, Stochastic and ATR warm up again after the gap and never read across it", () => {
+  const bars = H.map((h, i) => ({ h, l: L[i]!, c: C[i]! }));
+  // A gap bar at index 6 splits the series into bars 0-5 (6 bars) and bars 7-19 (13 bars).
+  const gapped = bars.map((bar, i) => (i === 6 ? { h: null, l: null, c: null } : bar));
+  const boll = calcBOLLWithGaps(gapped.map((bar) => bar.c), 5, 2);
+  assert.equal(boll.mid[6], null);
+  assert.equal(boll.mid[7], null, "the run after the gap needs its own 5 closes");
+  assert.deepEqual(boll.mid.slice(0, 6), calcBOLL(C.slice(0, 6), 5, 2).mid);
+  near(boll.mid[11], calcBOLL(C.slice(7), 5, 2).mid[4]!, 1e-12);
+  // 13 bars after the gap, and 6 before it, are too few for a 14-bar stochastic or ATR.
+  assert.ok(calcStochasticWithGaps(gapped).k.every((value) => value === null));
+  assert.ok(calcATRWithGaps(gapped).every((value) => value === null));
+  // With a short lookback each run is its own series.
+  const atr = calcATRWithGaps(gapped, 3);
+  assert.equal(atr[6], null);
+  assert.deepEqual(atr.slice(7), calcATR(H.slice(7), L.slice(7), C.slice(7), 3));
+  // No gap: the same as the plain function.
+  assert.deepEqual(calcStochasticWithGaps(bars), calcStochastic(H, L, C));
 });

@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from ai_trading.api.auth import AuthedUser, get_current_user, get_session
+from ai_trading.api.auth import AuthedUser, SessionDep, get_current_user
 from ai_trading.api.schemas.settings import SettingsChannelStateOut, SettingsChannelTestOut, SettingsTelegramLinkBody
 from ai_trading.db.models import User
 from ai_trading.fundamental import settings as fundamental_settings
@@ -108,7 +108,7 @@ def _send_test(channel: Channel, **target: str) -> Literal["sent", "failed", "no
 
 
 @router.get("", response_model=SettingsBody)
-def get_settings(user: AuthedUser = Depends(get_current_user), session: Session = Depends(get_session)) -> SettingsBody:
+def get_settings(user: AuthedUser = Depends(get_current_user), session: Session = SessionDep) -> SettingsBody:
     row = session.get(User, user.id)
     assert row is not None  # get_current_user already created it this request
     return SettingsBody(settings=row.settings)
@@ -116,7 +116,7 @@ def get_settings(user: AuthedUser = Depends(get_current_user), session: Session 
 
 @router.put("", response_model=SettingsBody)
 def put_settings(
-    body: SettingsBody, user: AuthedUser = Depends(get_current_user), session: Session = Depends(get_session)
+    body: SettingsBody, user: AuthedUser = Depends(get_current_user), session: Session = SessionDep
 ) -> SettingsBody:
     _validate_owned_settings(body.settings)
     row = session.get(User, user.id)
@@ -128,7 +128,7 @@ def put_settings(
 
 @router.get("/channels", response_model=list[SettingsChannelStateOut], response_model_exclude_unset=True)
 def list_channels(
-    request: Request, user: AuthedUser = Depends(get_current_user), session: Session = Depends(get_session)
+    request: Request, user: AuthedUser = Depends(get_current_user), session: Session = SessionDep
 ) -> list[SettingsChannelStateOut]:
     row = _current_row(session, user)
     channels = _channel_map(request)
@@ -144,7 +144,7 @@ def link_telegram(
     body: SettingsTelegramLinkBody,
     request: Request,
     user: AuthedUser = Depends(get_current_user),
-    session: Session = Depends(get_session),
+    session: Session = SessionDep,
 ) -> SettingsChannelStateOut:
     row = _current_row(session, user)
     row.telegram_chat_id = body.chat_id
@@ -157,7 +157,7 @@ def test_channel(
     channel: Literal["inbox", "telegram", "slack"],
     request: Request,
     user: AuthedUser = Depends(get_current_user),
-    session: Session = Depends(get_session),
+    session: Session = SessionDep,
 ) -> SettingsChannelTestOut | dict[str, str]:
     row = _current_row(session, user)
     if stub_enabled():

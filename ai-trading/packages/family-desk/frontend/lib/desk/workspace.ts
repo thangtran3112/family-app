@@ -5,7 +5,7 @@ import type { Condition, Operand } from "@ai-trading/contracts";
 import type { AlertStrategy, Bars, BiasLabel, Technicals } from "../api/schemas.ts";
 import { currentValue, type CrosshairPoint } from "../chart-data.ts";
 import { chartPalette } from "./chartPalette.ts";
-import { calcEMAWithGaps, calcMACDWithGaps, calcMAWithGaps, calcRSIWithGaps, calcVWAPWithGaps } from "../indicators-with-gaps.ts";
+import { calcATRWithGaps, calcBOLLWithGaps, calcEMAWithGaps, calcMACDWithGaps, calcMAWithGaps, calcRSIWithGaps, calcStochasticWithGaps, calcVWAPWithGaps } from "../indicators-with-gaps.ts";
 import { formatPrice, formatSignedPct } from "./format.ts";
 import { isIntraday } from "./timeframes.ts";
 
@@ -18,14 +18,17 @@ const AMBER = "#FFB020";
 const UP = "#30D158";
 const DOWN = "#FF453A";
 
-/** How the three replay overlays look (the chart and the settings swatches both read it): colour, and EMA 21 dashed. */
+/** How the replay overlays look (the chart and the settings swatches both read it): colour, and the slower lines dashed. Bollinger's bands are dashed around its solid middle. */
 export const OVERLAY_LOOK = {
   vwap: { color: AMBER },
   ema9: { color: TEXT },
   ema21: { color: MUTED, style: "dashed" as const },
+  sma50: { color: chartPalette.price },
+  sma200: { color: chartPalette.price, style: "dashed" as const },
+  boll: { color: chartPalette.ai },
 };
 
-export type IndicatorId = "vwap" | "ema9" | "ema21" | "sma50" | "sma200" | "volume" | "rsi" | "macd";
+export type IndicatorId = "vwap" | "ema9" | "ema21" | "sma50" | "sma200" | "boll" | "volume" | "rsi" | "macd" | "stoch" | "atr";
 export type IndicatorOption = { id: IndicatorId; label: string; group: "Overlays" | "Panes"; defaultOn: boolean };
 
 export const INDICATOR_OPTIONS: readonly IndicatorOption[] = [
@@ -48,6 +51,18 @@ export function toggleIndicator(current: ReadonlySet<IndicatorId>, id: Indicator
   return next;
 }
 
+/**
+ * What the browser-computed indicators answered for one bars array, by indicator: turning another one on or off (or a pane or an interval
+ * switch that hands back the same bars) reuses the rest instead of running every line again over up to 6,000 bars. A new bar is a new array: all of them run again.
+ */
+const computed = new WeakMap<object, Map<string, unknown>>();
+function memo<T>(bars: object, key: string, compute: () => T): T {
+  const mine = computed.get(bars) ?? new Map<string, unknown>();
+  computed.set(bars, mine);
+  if (!mine.has(key)) mine.set(key, compute());
+  return mine.get(key) as T;
+}
+
 export type ChartSeries = { overlays: MarketChartOverlay[]; panes: MarketChartPane[]; volume: boolean };
 
 /** Indicator values the server computed, one entry per bar drawn (null where a value has not warmed up). The replay chart draws these (ADR-0022). */
@@ -60,8 +75,9 @@ export type ServerSeries = {
 };
 
 /**
- * Series for the bars (02m §f decision 5). The live workspace computes them in the browser; the Practice replay passes `server`, the values the
- * server computed from the same cut as the price (ADR-0022), and nothing is computed here. VWAP is intraday only.
+ * Series for the bars (02m §f decision 5). The live workspace computes them in the browser. The Practice replay passes `server`, the values the
+ * server computed from the same cut as the price (ADR-0022): VWAP, EMA 9 and 21, RSI and MACD are not computed here. The chart extras (SMA, Bollinger,
+ * Stochastic, ATR) still are, from the bars passed in, which are revealed bars only (ADR-0027). VWAP is intraday only.
  */
 export function buildChartSeries(
   bars: Bars["bars"],
@@ -77,8 +93,15 @@ export function buildChartSeries(
   }
   if (indicators.has("ema9")) overlays.push({ id: "ema9", label: "EMA 9", ...OVERLAY_LOOK.ema9, values: server ? server.ema9 : calcEMAWithGaps(closes, 9) });
   if (indicators.has("ema21")) overlays.push({ id: "ema21", label: "EMA 21", ...OVERLAY_LOOK.ema21, values: server ? server.ema21 : calcEMAWithGaps(closes, 21) });
-  if (indicators.has("sma50")) overlays.push({ id: "sma50", label: "SMA 50", color: TEXT, style: "dashed", values: calcMAWithGaps(closes, 50) });
-  if (indicators.has("sma200")) overlays.push({ id: "sma200", label: "SMA 200", color: MUTED, values: calcMAWithGaps(closes, 200) });
+  if (indicators.has("sma50")) overlays.push({ id: "sma50", label: "SMA 50", ...OVERLAY_LOOK.sma50, values: memo(bars, "sma50", () => calcMAWithGaps(closes, 50)) });
+  if (indicators.has("sma200")) overlays.push({ id: "sma200", label: "SMA 200", ...OVERLAY_LOOK.sma200, values: memo(bars, "sma200", () => calcMAWithGaps(closes, 200)) });
+  if (indicators.has("boll")) {
+    // Three lines, one control: the legend names the middle (`BOLL_BANDS` are the other two).
+    const band = memo(bars, "boll", () => calcBOLLWithGaps(closes, 20, 2));
+    overlays.push({ id: "boll", label: "BB 20, 2", ...OVERLAY_LOOK.boll, values: band.mid });
+    overlays.push({ id: "boll-upper", label: "BB upper", ...OVERLAY_LOOK.boll, style: "dashed", values: band.upper });
+    overlays.push({ id: "boll-lower", label: "BB lower", ...OVERLAY_LOOK.boll, style: "dashed", values: band.lower });
+  }
 
   const panes: MarketChartPane[] = [];
   if (indicators.has("rsi")) {
@@ -104,8 +127,27 @@ export function buildChartSeries(
       ],
     });
   }
+  if (indicators.has("stoch")) {
+    const stoch = memo(bars, "stoch", () => calcStochasticWithGaps(bars));
+    panes.push({
+      id: "stoch",
+      label: "Stoch (14, 3, 3)",
+      height: 120,
+      references: [{ value: 80, label: "80" }, { value: 20, label: "20" }],
+      series: [
+        { id: "stoch-k", label: "%K", color: TEXT, kind: "line", values: stoch.k },
+        { id: "stoch-d", label: "%D", color: MUTED, kind: "line", values: stoch.d },
+      ],
+    });
+  }
+  if (indicators.has("atr")) {
+    panes.push({ id: "atr", label: "ATR (14)", height: 120, series: [{ id: "atr-line", label: "ATR (14)", color: TEXT, kind: "line", values: memo(bars, "atr", () => calcATRWithGaps(bars)) }] });
+  }
   return { overlays, panes, volume: indicators.has("volume") };
 }
+
+/** The two extra lines of Bollinger Bands: drawn with the middle, never named in the legend. */
+export const BOLL_BANDS: ReadonlySet<string> = new Set(["boll-upper", "boll-lower"]);
 
 export type AlertLevel = { price: number; name: string; strategyId: number };
 
@@ -232,6 +274,15 @@ export function legendModel(
       hidden: hidden.has(overlay.id),
     })),
   };
+}
+
+/**
+ * What a pane's line shows in the legend: its value at the crosshair's bar, read the way the pane's crosshair dot is (`MarketChart` keys a pane series
+ * `pane:line`), so the two agree; the newest value with the cursor off the chart. A bar with no value shows none, as an overlay's does.
+ */
+export function paneLegendValue(paneId: string, line: { id: string; values: Array<number | null> } | undefined, crosshair: CrosshairPoint | null): number | null {
+  if (!line) return null;
+  return crosshair ? (crosshair.values[`${paneId}:${line.id}`] ?? null) : currentValue(line.values);
 }
 
 export type PriceSummary = { last: number | null; change: number | null; changePct: number | null };

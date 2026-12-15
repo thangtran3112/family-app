@@ -11,6 +11,7 @@ from ai_trading.core.calendar import et
 from ai_trading.replay import journal as journal_mod
 from ai_trading.replay import orders as orders_mod
 from ai_trading.replay.model import Mark, Plan
+from ai_trading.replay.session import next_bar_boundary
 
 MON, TUE, WED, FRI, SAT = date(2026, 9, 28), date(2026, 9, 29), date(2026, 9, 30), date(2026, 10, 2), date(2026, 10, 3)
 
@@ -147,3 +148,21 @@ def test_a_move_longer_than_one_chunk_reads_each_chunk_once_and_carries_a_stop_l
     )
     assert fill is None and fired == et(MON, "10:01")  # triggered in the first chunk, still waiting after the second
     assert len(reads) == 1  # one chunk of sessions, one read
+
+
+# -- a step lands on the next bar close, on a daylight-saving Sunday too -----------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("after", "expected"),
+    [
+        # fall back (10:07 EST): a wall-clock read lands an hour early; spring forward (11:07 EDT): an hour late
+        ("2026-11-01T15:07:00Z", "2026-11-01T15:10:00Z"),
+        ("2026-03-08T15:07:00Z", "2026-03-08T15:10:00Z"),
+    ],
+)
+def test_a_step_on_a_daylight_saving_sunday_lands_on_the_next_bar_close(after: str, expected: str) -> None:
+    now = pd.Timestamp(after)
+    got = next_bar_boundary(now, 5)
+    assert got == pd.Timestamp(expected)
+    assert now < got <= now + pd.Timedelta(minutes=5)

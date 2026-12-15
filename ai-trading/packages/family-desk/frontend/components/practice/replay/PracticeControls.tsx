@@ -272,7 +272,7 @@ export function PracticeControls(props: PracticeControlsProps) {
         <PositionCard trade={openTrade} since={props.since} realized={props.realized} pnl={props.pnl} />
         {side !== "flat" && (
           <div className={styles.pair}>
-            <Button size="touch" disabled={disabled} onClick={props.onExit}>Close position</Button>
+            <Button size="touch" disabled={disabled || placing} onClick={props.onExit}>Close position</Button>
             <Button ref={stopOpener} size="touch" disabled={disabled} onClick={() => onComposer("stop")}>Set stop</Button>
           </div>
         )}

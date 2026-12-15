@@ -2,9 +2,12 @@
 
 import { useMemo, useState } from "react";
 import { MarketChart } from "@/components/charts/MarketChart";
+import { DrawingLayer, type DrawingHost } from "@/components/charts/drawings/DrawingLayer";
+import type { Drawings } from "@/components/charts/drawings/useDrawings";
 import { ChartLegend } from "@/components/workspace/ChartLegend";
 import type { ChartMarkerInput, CrosshairPoint } from "@/lib/chart-data";
-import { legendModel, type ChartSeries, type IndicatorId } from "@/lib/desk/workspace";
+import { formatPrice } from "@/lib/desk/format";
+import { BOLL_BANDS, legendModel, paneLegendValue, type ChartSeries } from "@/lib/desk/workspace";
 import type { ReplayView } from "@/lib/replay/feedState";
 import { chartLevels, declutterMarkers, firstDrawBars, positionLevel, signalMarkers, stopLevel } from "@/lib/replay/marks";
 import { visibleOverlays, type ChartPrefs, type PrefId } from "@/lib/replay/chartPrefs";
@@ -13,9 +16,6 @@ import type { TicketSide, TimeInForce } from "@/lib/replay/ticket";
 import { firstBarFrom, ms } from "@/lib/replay/time";
 import { ChartOrder } from "./ChartOrder";
 import styles from "./replay.module.css";
-
-// Practice charts show the thread's price, VWAP and the two EMAs with volume. RSI and MACD stay on the live workspace.
-export const REPLAY_INDICATORS: ReadonlySet<IndicatorId> = new Set<IndicatorId>(["vwap", "ema9", "ema21", "volume"]);
 
 /** One empty list for every bar: a chart with no markers is handed the same array, so a new bar does not look like a change of markers (D-217). */
 const NO_MARKERS: ChartMarkerInput[] = [];
@@ -30,6 +30,8 @@ export type ReplayChartProps = {
   dimmed?: boolean;
   /** What she chose to see (design-replay-chart §b): the series type, the lines and the levels. */
   prefs: ChartPrefs;
+  /** Her own lines on this lane's chart (the Draw toggle in the chart toolbar). They are sketches kept in this browser, never marks or orders. */
+  drawings: Drawings;
   /** A click on an overlay in the legend hides or shows it. */
   onTogglePref: (id: PrefId) => void;
   /** Click-to-order: the ticket's quantity and time in force, and the way an order goes in. Absent while she cannot order (the thread is closed, or the name is behind the thread clock). */
@@ -47,8 +49,9 @@ export function ReplayChart(props: ReplayChartProps) {
   return <IntradayChart {...props} />;
 }
 
-function IntradayChart({ symbol, view, bars, series, focus, dimmed, prefs, onTogglePref, order }: ReplayChartProps) {
+function IntradayChart({ symbol, view, bars, series, focus, dimmed, prefs, drawings, onTogglePref, order }: ReplayChartProps) {
   const [crosshair, setCrosshair] = useState<CrosshairPoint | null>(null);
+  const [host, setHost] = useState<DrawingHost | null>(null);
   // Only the replayed signals are marked: her entries and exits are not drawn on the chart. Their labels that would print over each other lose their text; the shapes stay (D-099).
   const markers = useMemo(() => {
     const placed = signalMarkers(view.signals, bars);
@@ -62,7 +65,13 @@ function IntradayChart({ symbol, view, bars, series, focus, dimmed, prefs, onTog
   // only the visible ones go to the chart, and the legend keeps the hidden ones listed so a click turns them back on.
   const untagged = useMemo(() => visibleOverlays(series.overlays, prefs).map((overlay) => ({ ...overlay, label: "" })), [series.overlays, prefs]);
   const hidden = new Set(series.overlays.filter((overlay) => prefs.on[overlay.id as PrefId] === false).map((overlay) => overlay.id));
-  const legend = legendModel(symbol, view.interval, bars, series.overlays, crosshair, hidden);
+  // Bollinger's two bands go with its middle line and are not named. Each pane she has on is named too, at its value under the cursor (its newest with none): a click hides it.
+  const named = legendModel(symbol, view.interval, bars, series.overlays.filter((overlay) => !BOLL_BANDS.has(overlay.id)), crosshair, hidden);
+  const paneItems = series.panes.map((pane) => {
+    const line = pane.series.find((item) => item.kind === "line");
+    return { id: pane.id, label: pane.label, color: line?.color ?? "", value: formatPrice(paneLegendValue(pane.id, line, crosshair)), style: "solid" as const, hidden: false };
+  });
+  const legend = { ...named, items: [...named.items, ...paneItems] };
   // The bars before the replay window are lookback for the lines. The first view opens on the window's first bar, so a 15m axis reads 9:30 to 4:00, not 5:00 AM (D-099).
   const sessionStart = useMemo(() => {
     if (view.windowStart === null) return undefined;
@@ -88,6 +97,7 @@ function IntradayChart({ symbol, view, bars, series, focus, dimmed, prefs, onTog
         volume={series.volume && prefs.on.volume}
         sessionShading={bars.some((bar) => bar.ext)}
         onCrosshair={setCrosshair}
+        onSeriesReady={setHost}
         chrome="bare"
         height="fill"
         follow
@@ -96,6 +106,7 @@ function IntradayChart({ symbol, view, bars, series, focus, dimmed, prefs, onTog
         focus={focus}
         dimmed={dimmed}
       />
+      <DrawingLayer host={host} bars={bars} drawings={drawings} />
     </div>
   );
 }

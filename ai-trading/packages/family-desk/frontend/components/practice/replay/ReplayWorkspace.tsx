@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useDrawings } from "@/components/charts/drawings/useDrawings";
 import { PracticeTabs } from "@/components/practice/hub/PracticeTabs";
 import { ThreadStrip } from "@/components/practice/thread/ThreadStrip";
 import { useDeskUi } from "@/components/shell/desktop/DeskContext";
@@ -21,8 +22,9 @@ import { PRACTICE_COPY, practiceText } from "@/lib/desk/freshness";
 import { screenHref, threadPageHref } from "@/lib/replay/practiceTabs";
 import { openRailTab } from "@/lib/desk/rail";
 import { useShellBand } from "@/lib/desk/useViewportBand";
-import { buildChartSeries } from "@/lib/desk/workspace";
-import { readChartPrefs, togglePref, writeChartPrefs, type ChartPrefs, type PrefId } from "@/lib/replay/chartPrefs";
+import { buildChartSeries, type IndicatorId } from "@/lib/desk/workspace";
+import { drawingsKey } from "@/lib/drawings";
+import { readChartPrefs, replayIndicators, togglePref, writeChartPrefs, type ChartPrefs, type PrefId } from "@/lib/replay/chartPrefs";
 import { entrySince, levelRows, markRows, openSide } from "@/lib/replay/marks";
 import { practicePnl } from "@/lib/replay/planView";
 import type { ReplaySession } from "@/lib/replay/schemas";
@@ -37,10 +39,11 @@ import { serverSeries } from "@/lib/replay/serverIndicators";
 import { chartBars, viewClock, type ReplayView } from "@/lib/replay/feedState";
 import { ChartSettings, FullScreenButton } from "./ChartSettings";
 import { ChartToolbar } from "./ChartToolbar";
+import { DrawingControls } from "./DrawingControls";
 import { LevelsList } from "./LevelsList";
 import { MarksList } from "./MarksList";
 import { PracticeControls, type Composer } from "./PracticeControls";
-import { REPLAY_INDICATORS, ReplayChart } from "./ReplayChart";
+import { ReplayChart } from "./ReplayChart";
 import { IndicatorsPanel } from "./IndicatorsPanel";
 import { ReplayHeader } from "./ReplayHeader";
 import { ReplayToast } from "./ReplayToast";
@@ -99,6 +102,8 @@ function ReplayLoaded({ api, session, view }: { api: ReplaySessionApi; session: 
   // The chart's own view settings (design-replay-chart §b): one object for this browser, read once (the desktop shell mounts on the client only).
   const [prefs, setPrefs] = useState<ChartPrefs>(() => readChartPrefs(window.localStorage));
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // Her own lines on this lane's chart: kept in this browser by lane and name, drawn only by the chart, never sent anywhere.
+  const drawings = useDrawings(drawingsKey(session.id, spec.symbol));
   const updatePrefs = (next: ChartPrefs) => {
     setPrefs(next);
     writeChartPrefs(window.localStorage, next);
@@ -140,7 +145,9 @@ function ReplayLoaded({ api, session, view }: { api: ReplaySessionApi; session: 
   const { bars: closedBars, forming, indicators } = view;
   const bars = useMemo(() => chartBars({ bars: closedBars, forming }), [closedBars, forming]);
   const server = useMemo(() => serverSeries(bars, indicators, view.interval, forming?.t ?? null), [bars, indicators, view.interval, forming]);
-  const series = useMemo(() => buildChartSeries(bars, REPLAY_INDICATORS, view.interval, "stock", server), [bars, view.interval, server]);
+  // RSI and MACD are the server's rows; SMA 50 and 200, Bollinger, Stochastic and ATR are computed here from these revealed bars, and only while she has them on.
+  const wanted = [...replayIndicators(prefs)].join();
+  const series = useMemo(() => buildChartSeries(bars, new Set(wanted.split(",") as IndicatorId[]), view.interval, "stock", server), [bars, wanted, view.interval, server]);
   const vwap = currentValue(series.overlays.find((overlay) => overlay.id === "vwap")?.values ?? []);
 
   const openComposer = (next: Composer) => {
@@ -154,6 +161,7 @@ function ReplayLoaded({ api, session, view }: { api: ReplaySessionApi; session: 
    * leaves the ticket's own draft as she had it. Resolves true when the server took it.
    */
   const submitTicket = (chosen: "buy" | "sell", chartDraft?: TicketDraft): Promise<boolean> => {
+    if (placing) return Promise.resolve(false); // one order at a time: a second click while the first is on its way is not a second order
     const draft = chartDraft ?? { ...ticket, side: chosen };
     const built = buildTicket(draft);
     const tooBig = built.ok ? buyingPowerMessage(draft, powerBasis) : null;
@@ -184,7 +192,8 @@ function ReplayLoaded({ api, session, view }: { api: ReplaySessionApi; session: 
       void submitTicket(kind === "long_entry" ? "buy" : "sell");
       return;
     }
-    void api.mark(kind, {});
+    setPlacing(true);
+    void api.mark(kind, {}).finally(() => setPlacing(false));
   };
   /**
    * The Buy, Sell and Close position buttons (there are no keys). Buy and Sell send the ticket as it stands and the server nets it
@@ -192,6 +201,7 @@ function ReplayLoaded({ api, session, view }: { api: ReplaySessionApi; session: 
    * is closed; this says so instead of marking anyway.
    */
   const order = (choice: "buy" | "sell" | "close") => {
+    if (placing) return;
     if (locked || behind) {
       api.notify("info", locked ? (threadId !== null ? PRACTICE_COPY.markThreadClosed : PRACTICE_COPY.markEnded) : practiceText("laneMarkBehind", { symbol: spec.symbol }));
       return;
@@ -280,9 +290,9 @@ function ReplayLoaded({ api, session, view }: { api: ReplaySessionApi; session: 
   const quick = band === "1180" ? (
     <span className={styles.quick} role="group" aria-label="Practice buttons">
       {/* Over the buying power the button is off and says why in its title (its accessible description); the sentence itself shows once, in the Practice column (D-214). */}
-      <Button variant="up" size="md" disabled={locked || behind || power.buy !== null} title={power.buy ?? undefined} onClick={() => order("buy")}>Buy</Button>
-      <Button variant="down" size="md" disabled={locked || behind || power.sell !== null} title={power.sell ?? undefined} onClick={() => order("sell")}>Sell</Button>
-      <Button size="md" disabled={locked || behind || side === "flat"} onClick={() => order("close")}>Close position</Button>
+      <Button variant="up" size="md" disabled={locked || behind || placing || power.buy !== null} title={power.buy ?? undefined} onClick={() => order("buy")}>Buy</Button>
+      <Button variant="down" size="md" disabled={locked || behind || placing || power.sell !== null} title={power.sell ?? undefined} onClick={() => order("sell")}>Sell</Button>
+      <Button size="md" disabled={locked || behind || placing || side === "flat"} onClick={() => order("close")}>Close position</Button>
     </span>
   ) : null;
 
@@ -315,7 +325,7 @@ function ReplayLoaded({ api, session, view }: { api: ReplaySessionApi; session: 
         </p>
       )}
       <div className={styles.chartSlot} data-testid="chart-slot">
-        <ReplayChart symbol={spec.symbol} view={view} bars={bars} series={series} focus={focus} dimmed={Boolean(api.error) || api.stale} order={chartOrder} prefs={prefs} onTogglePref={(id: PrefId) => updatePrefs(togglePref(prefs, id))} />
+        <ReplayChart symbol={spec.symbol} view={view} bars={bars} series={series} focus={focus} dimmed={Boolean(api.error) || api.stale} order={chartOrder} prefs={prefs} drawings={drawings} onTogglePref={(id: PrefId) => updatePrefs(togglePref(prefs, id))} />
       </div>
       <ChartToolbar
         symbol={spec.symbol}
@@ -324,6 +334,7 @@ function ReplayLoaded({ api, session, view }: { api: ReplaySessionApi; session: 
         quick={quick}
         view={
           <>
+            <DrawingControls drawings={drawings} />
             <ChartSettings open={settingsOpen} onOpenChange={setSettingsOpen} prefs={prefs} onChange={updatePrefs} />
             <FullScreenButton full={full} onToggle={() => setFull((on) => !on)} />
           </>

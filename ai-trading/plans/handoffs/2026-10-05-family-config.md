@@ -117,7 +117,7 @@ printing values, and on the laptop always uses gcloud configuration `personal`.
 ## Constraints
 
 - Never print, log, or commit values. Names and targets are fine.
-- On the laptop, never use the default gcloud configuration (`chartflow`, a work
+- On the laptop, never use the default gcloud configuration (a work
   account); the CLI already passes `--configuration=personal`.
 - The VPS key is already installed (2026-10-05). Rotate it with
   `infrastructure/gcp/family-config/install-reader-key.sh`, an owner-confirmed step.

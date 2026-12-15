@@ -308,6 +308,8 @@ export const ReplayDeltaSchema = z.object({
   fills: z.array(MarkSchema).nullish(),
   /** The thread's server-side clock while it RUNS (ADR-0018); absent when it is not. */
   thread_clock: z.object({ running: z.boolean(), speed: z.union([z.literal(1), z.literal(2), z.literal(5), z.literal(10)]) }).nullish(),
+  /** A sync answer's thread header: the balance now. Another lane's fill settles inside this request and is in no order of this lane's answer. */
+  thread: ThreadBriefSchema.nullish(),
 }) satisfies z.ZodType<components["schemas"]["AdvanceOut"]>;
 
 export const ReplayFeedSchema = ReplayDeltaSchema.extend({

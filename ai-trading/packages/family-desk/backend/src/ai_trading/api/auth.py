@@ -31,15 +31,22 @@ class AuthedUser:
 
 
 def get_session(request: Request) -> Iterator[Session]:
-    """One fresh `Session` per request, committed on a clean response and rolled back on an
+    """One fresh `Session` per request, committed on a clean exit and rolled back on an
     exception (`ai_trading.db.engine.session_scope`) -- never one long-lived session for the
     process's lifetime. `request.app.state.session_factory` is built once at startup
     (`api/app.py`'s lifespan) from `DESK_RUNTIME_DATABASE_URL`; tests override this dependency
     directly with `tests/conftest.py`'s real-Postgres `db_session` fixture instead of touching
-    `app.state`."""
+    `app.state`. Routes take it through `SessionDep`, which ends it before the response is sent."""
     factory: sessionmaker[Session] = request.app.state.session_factory
     with session_scope(factory) as session:
         yield session
+
+
+#: The one declaration every route and dependency takes its session through: `session: Session = SessionDep`.
+#: `scope="function"` ends the session (commit, or rollback on an error) after the route function returns and before
+#: its response is sent. The default `scope="request"` ends it after the response, so a client's next request could
+#: read a row before the commit lands (404 `practice thread not found` right after a create).
+SessionDep = Depends(get_session, scope="function")
 
 
 def get_data_sources(request: Request) -> DataSources:
@@ -49,7 +56,7 @@ def get_data_sources(request: Request) -> DataSources:
     return request.app.state.data_sources
 
 
-def get_current_user(request: Request, session: Session = Depends(get_session)) -> AuthedUser:
+def get_current_user(request: Request, session: Session = SessionDep) -> AuthedUser:
     """401 if `IDENTITY_HEADER` is missing or empty -- never trusts any other header, and never
     falls back to a query param or cookie. On a known email, looks up (and lazily creates, since
     only two users ever exist) the `users` row. A request whose header carries a forged identity

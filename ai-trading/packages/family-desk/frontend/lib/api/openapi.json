@@ -407,6 +407,16 @@
             ],
             "title": "Strip"
           },
+          "thread": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ThreadBriefOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "thread_clock": {
             "anyOf": [
               {
@@ -3753,6 +3763,16 @@
               }
             ],
             "title": "Strip"
+          },
+          "thread": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ThreadBriefOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "thread_clock": {
             "anyOf": [
@@ -17187,6 +17207,8 @@
             "name": "session_id",
             "required": true,
             "schema": {
+              "maximum": 2147483647,
+              "minimum": 1,
               "title": "Session Id",
               "type": "integer"
             }
@@ -17228,6 +17250,8 @@
             "name": "session_id",
             "required": true,
             "schema": {
+              "maximum": 2147483647,
+              "minimum": 1,
               "title": "Session Id",
               "type": "integer"
             }
@@ -17281,6 +17305,8 @@
             "name": "session_id",
             "required": true,
             "schema": {
+              "maximum": 2147483647,
+              "minimum": 1,
               "title": "Session Id",
               "type": "integer"
             }
@@ -17333,6 +17359,8 @@
             "name": "session_id",
             "required": true,
             "schema": {
+              "maximum": 2147483647,
+              "minimum": 1,
               "title": "Session Id",
               "type": "integer"
             }
@@ -17421,6 +17449,8 @@
             "name": "session_id",
             "required": true,
             "schema": {
+              "maximum": 2147483647,
+              "minimum": 1,
               "title": "Session Id",
               "type": "integer"
             }
@@ -17475,6 +17505,8 @@
             "name": "session_id",
             "required": true,
             "schema": {
+              "maximum": 2147483647,
+              "minimum": 1,
               "title": "Session Id",
               "type": "integer"
             }
@@ -17484,6 +17516,8 @@
             "name": "mark_id",
             "required": true,
             "schema": {
+              "maximum": 2147483647,
+              "minimum": 1,
               "title": "Mark Id",
               "type": "integer"
             }
@@ -17527,6 +17561,8 @@
             "name": "session_id",
             "required": true,
             "schema": {
+              "maximum": 2147483647,
+              "minimum": 1,
               "title": "Session Id",
               "type": "integer"
             }
@@ -17570,6 +17606,8 @@
             "name": "session_id",
             "required": true,
             "schema": {
+              "maximum": 2147483647,
+              "minimum": 1,
               "title": "Session Id",
               "type": "integer"
             }
@@ -17579,6 +17617,8 @@
             "name": "order_id",
             "required": true,
             "schema": {
+              "maximum": 2147483647,
+              "minimum": 1,
               "title": "Order Id",
               "type": "integer"
             }
@@ -17701,6 +17741,8 @@
             "name": "thread_id",
             "required": true,
             "schema": {
+              "maximum": 2147483647,
+              "minimum": 1,
               "title": "Thread Id",
               "type": "integer"
             }
@@ -17735,6 +17777,8 @@
             "name": "thread_id",
             "required": true,
             "schema": {
+              "maximum": 2147483647,
+              "minimum": 1,
               "title": "Thread Id",
               "type": "integer"
             }
@@ -17776,6 +17820,8 @@
             "name": "thread_id",
             "required": true,
             "schema": {
+              "maximum": 2147483647,
+              "minimum": 1,
               "title": "Thread Id",
               "type": "integer"
             }
@@ -17830,6 +17876,8 @@
             "name": "thread_id",
             "required": true,
             "schema": {
+              "maximum": 2147483647,
+              "minimum": 1,
               "title": "Thread Id",
               "type": "integer"
             }
@@ -17871,6 +17919,8 @@
             "name": "thread_id",
             "required": true,
             "schema": {
+              "maximum": 2147483647,
+              "minimum": 1,
               "title": "Thread Id",
               "type": "integer"
             }
@@ -17924,6 +17974,8 @@
             "name": "thread_id",
             "required": true,
             "schema": {
+              "maximum": 2147483647,
+              "minimum": 1,
               "title": "Thread Id",
               "type": "integer"
             }
@@ -17967,6 +18019,8 @@
             "name": "thread_id",
             "required": true,
             "schema": {
+              "maximum": 2147483647,
+              "minimum": 1,
               "title": "Thread Id",
               "type": "integer"
             }
@@ -18022,6 +18076,8 @@
             "name": "thread_id",
             "required": true,
             "schema": {
+              "maximum": 2147483647,
+              "minimum": 1,
               "title": "Thread Id",
               "type": "integer"
             }
@@ -18075,6 +18131,8 @@
             "name": "thread_id",
             "required": true,
             "schema": {
+              "maximum": 2147483647,
+              "minimum": 1,
               "title": "Thread Id",
               "type": "integer"
             }
@@ -18130,6 +18188,8 @@
             "name": "thread_id",
             "required": true,
             "schema": {
+              "maximum": 2147483647,
+              "minimum": 1,
               "title": "Thread Id",
               "type": "integer"
             }
@@ -18173,6 +18233,8 @@
             "name": "thread_id",
             "required": true,
             "schema": {
+              "maximum": 2147483647,
+              "minimum": 1,
               "title": "Thread Id",
               "type": "integer"
             }
@@ -18242,6 +18304,8 @@
             "name": "thread_id",
             "required": true,
             "schema": {
+              "maximum": 2147483647,
+              "minimum": 1,
               "title": "Thread Id",
               "type": "integer"
             }
@@ -18295,6 +18359,8 @@
             "name": "thread_id",
             "required": true,
             "schema": {
+              "maximum": 2147483647,
+              "minimum": 1,
               "title": "Thread Id",
               "type": "integer"
             }
@@ -18338,6 +18404,8 @@
             "name": "thread_id",
             "required": true,
             "schema": {
+              "maximum": 2147483647,
+              "minimum": 1,
               "title": "Thread Id",
               "type": "integer"
             }
