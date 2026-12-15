@@ -21,10 +21,12 @@ from ai_trading.api.auth import SessionDep, get_session
 
 
 class RecordingSession:
-    """Stands in for `Session`: `session_scope` calls only `commit`, `rollback` and `close`. Records them in order."""
+    """Stands in for `Session`: `session_scope` calls only `commit`, `rollback` and `close`. Records them in order.
+    `get_session` tags it with its route in `info`."""
 
     def __init__(self, events: list[str]) -> None:
         self._events = events
+        self.info: dict[str, Any] = {}
 
     def commit(self) -> None:
         self._events.append("commit")

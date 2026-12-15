@@ -16,6 +16,7 @@ never rely on `app.state`.
 import asyncio
 import logging
 import os
+import sys
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -59,8 +60,25 @@ from ai_trading.notify.channel import Channel, RuntimeGated
 from ai_trading.notify.dispatch import dispatch_pending
 from ai_trading.notify.slack import SlackChannel
 from ai_trading.notify.telegram import TelegramChannel
+from ai_trading.replay.warm import warm_tick
 
 logger = logging.getLogger(__name__)
+
+
+def _log_to_stdout() -> None:
+    """uvicorn configures its own loggers (`uvicorn.access`, `uvicorn.error`) and nothing else, so the app's own records
+    reached stderr only through Python's bare last-resort handler: the message alone, no time, no logger, WARNING and
+    up. Give the `ai_trading` namespace one stdout handler with a time, a level and a name, so `docker logs` shows
+    `replay data unavailable`, `thread row lock held` and the rest. Idempotent: a second import adds nothing."""
+    package = logging.getLogger("ai_trading")
+    if not any(getattr(h, "_desk", False) for h in package.handlers):
+        handler = logging.StreamHandler(sys.stdout)
+        handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+        handler._desk = True  # type: ignore[attr-defined]
+        package.addHandler(handler)  # the level stays the root's WARNING: a test's `caplog.at_level` can still lower it
+
+
+_log_to_stdout()
 
 #: What one request may wait on the database before it fails (see `db.engine.make_engine`). A row lock another request
 #: holds is normally released in milliseconds; 10 s is far past any honest holder and well inside Cloudflare's 100 s.
@@ -68,6 +86,7 @@ logger = logging.getLogger(__name__)
 LOCK_TIMEOUT_MS = 10_000
 IDLE_IN_TRANSACTION_MS = 300_000
 TICK_INTERVAL_SECONDS = 60.0
+WARM_INTERVAL_SECONDS = 30.0
 DISPATCH_INTERVAL_SECONDS = 10.0
 
 _DATABASE_URL_VAR = "DESK_RUNTIME_DATABASE_URL"
@@ -132,6 +151,15 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
                     lambda session, now: tick(session, now=now),
                     app.state.session_factory,
                     interval=TICK_INTERVAL_SECONDS,
+                )
+            )
+        )
+        tasks.append(
+            asyncio.create_task(
+                _background_loop(
+                    lambda session, now: warm_tick(session, replay.app_services(app, app.state.data_sources)),
+                    app.state.session_factory,
+                    interval=WARM_INTERVAL_SECONDS,
                 )
             )
         )
