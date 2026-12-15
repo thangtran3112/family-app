@@ -24,11 +24,11 @@ import logging
 import threading
 from collections.abc import Callable
 from datetime import date, datetime
-from typing import Any
+from typing import Annotated, Any
 
 from ai_trading_common.errors import ProviderError
 from ai_trading_common.registry import DataSources
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
@@ -79,6 +79,9 @@ from ai_trading.replay.tape import Tape
 log = logging.getLogger(__name__)
 
 NO_STORE = "no-store"
+
+# A path id is a row id: a number past int4 is no row, so it is a 422 here, not a database error (500).
+PathId = Annotated[int, Path(ge=1, le=2**31 - 1)]
 
 
 def _no_store(response: Response) -> None:
@@ -170,7 +173,7 @@ def get_universe_days(
 
 @router.get("/sessions/{session_id}", response_model=ReplaySessionOut)
 def get_session_state(
-    session_id: int,
+    session_id: PathId,
     user: AuthedUser = Depends(get_current_user),
     db: Session = Depends(get_session),
     services: Services = Depends(get_services),
@@ -182,7 +185,7 @@ def get_session_state(
 
 @router.patch("/sessions/{session_id}", response_model=ReplaySessionOut)
 def patch_session(
-    session_id: int,
+    session_id: PathId,
     body: ReplaySessionPatch,
     user: AuthedUser = Depends(get_current_user),
     db: Session = Depends(get_session),
@@ -207,7 +210,7 @@ def patch_session(
 
 @router.post("/sessions/{session_id}/advance", response_model=AdvanceOut)
 def advance_session(
-    session_id: int,
+    session_id: PathId,
     body: AdvanceIn,
     user: AuthedUser = Depends(get_current_user),
     db: Session = Depends(get_session),
@@ -234,7 +237,7 @@ def advance_session(
 
 @router.get("/sessions/{session_id}/feed", response_model=FeedOut)
 def session_feed(
-    session_id: int,
+    session_id: PathId,
     request: Request,
     interval: Interval | None = None,
     min_size: int = Query(default=0, ge=0, le=1_000_000),
@@ -267,7 +270,7 @@ def session_feed(
     },
 )
 def place_mark(
-    session_id: int,
+    session_id: PathId,
     raw: Any = Depends(_json_body),
     user: AuthedUser = Depends(get_current_user),
     db: Session = Depends(get_session),
@@ -282,8 +285,8 @@ def place_mark(
 
 @router.delete("/sessions/{session_id}/marks/{mark_id}", response_model=MarkUndoOut)
 def undo_mark(
-    session_id: int,
-    mark_id: int,
+    session_id: PathId,
+    mark_id: PathId,
     user: AuthedUser = Depends(get_current_user),
     db: Session = Depends(get_session),
     services: Services = Depends(get_services),
@@ -296,7 +299,7 @@ def undo_mark(
 
 @router.post("/sessions/{session_id}/orders", response_model=OrderResultOut)
 def place_order(
-    session_id: int,
+    session_id: PathId,
     raw: Any = Depends(_json_body),
     user: AuthedUser = Depends(get_current_user),
     db: Session = Depends(get_session),
@@ -313,8 +316,8 @@ def place_order(
 
 @router.delete("/sessions/{session_id}/orders/{order_id}", response_model=OrderCancelOut)
 def cancel_order(
-    session_id: int,
-    order_id: int,
+    session_id: PathId,
+    order_id: PathId,
     user: AuthedUser = Depends(get_current_user),
     db: Session = Depends(get_session),
     services: Services = Depends(get_services),
@@ -348,7 +351,7 @@ _PREPARING_LOCK = threading.Lock()
 
 @router.get("/threads/{thread_id}/screen", response_model=ScreenOut)
 def get_screen(
-    thread_id: int,
+    thread_id: PathId,
     peek: str | None = Query(default=None, max_length=10, pattern=r"^[A-Z][A-Z0-9.]*$"),
     live: bool = Query(default=False),
     user: AuthedUser = Depends(get_current_user),
@@ -363,7 +366,7 @@ def get_screen(
 
 @router.patch("/threads/{thread_id}/screen", response_model=ScreenOut)
 def patch_screen(
-    thread_id: int,
+    thread_id: PathId,
     body: ScreenPatch,
     user: AuthedUser = Depends(get_current_user),
     db: Session = Depends(get_session),
@@ -428,7 +431,7 @@ def _rescan_in_background(app: Any, services: Services, day_list_id: int, run: s
 
 @router.post("/threads/{thread_id}/screen/rescan", response_model=ScreenOut)
 def rescan_screen(
-    thread_id: int,
+    thread_id: PathId,
     request: Request,
     user: AuthedUser = Depends(get_current_user),
     db: Session = Depends(get_session),
@@ -516,7 +519,7 @@ def thread_capacity(user: AuthedUser = Depends(get_current_user), db: Session = 
 
 @router.get("/threads/{thread_id}", response_model=ThreadOut)
 def get_thread(
-    thread_id: int, user: AuthedUser = Depends(get_current_user), db: Session = Depends(get_session)
+    thread_id: PathId, user: AuthedUser = Depends(get_current_user), db: Session = Depends(get_session)
 ) -> dict[str, Any]:
     """One thread: its plan, stats, today, the daily P/L series (one row per ended day) and the balance curve. Every
     figure is read back from the ledger; nothing is stored twice."""
@@ -534,7 +537,7 @@ def get_thread(
     },
 )
 def patch_thread(
-    thread_id: int,
+    thread_id: PathId,
     raw: Any = Depends(_json_body),
     user: AuthedUser = Depends(get_current_user),
     db: Session = Depends(get_session),
@@ -550,7 +553,7 @@ def patch_thread(
 
 @router.post("/threads/{thread_id}/close", response_model=ThreadOut)
 def close_thread(
-    thread_id: int,
+    thread_id: PathId,
     user: AuthedUser = Depends(get_current_user),
     db: Session = Depends(get_session),
     services: Services = Depends(get_services),
@@ -564,7 +567,7 @@ def close_thread(
 
 @router.delete("/threads/{thread_id}", status_code=204, response_model=None)
 def delete_thread(
-    thread_id: int, user: AuthedUser = Depends(get_current_user), db: Session = Depends(get_session)
+    thread_id: PathId, user: AuthedUser = Depends(get_current_user), db: Session = Depends(get_session)
 ) -> Response:
     """Delete the thread and everything under it: its ledger, plans, Screen and lanes. It cannot be undone; a thread
     that is not hers is a 404."""
@@ -574,7 +577,7 @@ def delete_thread(
 
 @router.get("/threads/{thread_id}/ledger", response_model=ThreadLedgerOut)
 def get_thread_ledger(
-    thread_id: int,
+    thread_id: PathId,
     limit: int = Query(default=100, ge=1, le=threads_mod.LEDGER_LIMIT),
     user: AuthedUser = Depends(get_current_user),
     db: Session = Depends(get_session),
@@ -585,7 +588,7 @@ def get_thread_ledger(
 
 @router.get("/threads/{thread_id}/fills", response_model=ThreadFillsOut)
 def get_thread_fills(
-    thread_id: int,
+    thread_id: PathId,
     limit: int = Query(default=100, ge=1, le=threads_mod.LEDGER_LIMIT),
     user: AuthedUser = Depends(get_current_user),
     db: Session = Depends(get_session),
@@ -599,7 +602,7 @@ def get_thread_fills(
 
 @router.get("/threads/{thread_id}/clock", response_model=ThreadClockOut)
 def get_thread_clock(
-    thread_id: int,
+    thread_id: PathId,
     user: AuthedUser = Depends(get_current_user),
     db: Session = Depends(get_session),
     services: Services = Depends(get_services),
@@ -613,7 +616,7 @@ def get_thread_clock(
 
 @router.post("/threads/{thread_id}/clock", response_model=ThreadClockOut)
 def control_thread_clock(
-    thread_id: int,
+    thread_id: PathId,
     body: ClockIn,
     user: AuthedUser = Depends(get_current_user),
     db: Session = Depends(get_session),
@@ -653,7 +656,7 @@ def control_thread_clock(
     },
 )
 def put_thread_setup(
-    thread_id: int,
+    thread_id: PathId,
     raw: Any = Depends(_json_body),
     user: AuthedUser = Depends(get_current_user),
     db: Session = Depends(get_session),
@@ -670,7 +673,7 @@ def put_thread_setup(
 
 @router.get("/threads/{thread_id}/portfolio", response_model=PortfolioOut)
 def get_thread_portfolio(
-    thread_id: int,
+    thread_id: PathId,
     user: AuthedUser = Depends(get_current_user),
     db: Session = Depends(get_session),
     services: Services = Depends(get_services),
@@ -686,7 +689,7 @@ def get_thread_portfolio(
 
 @router.post("/threads/{thread_id}/lanes", response_model=ReplaySessionOut)
 def open_thread_lane(
-    thread_id: int,
+    thread_id: PathId,
     body: LaneIn,
     user: AuthedUser = Depends(get_current_user),
     db: Session = Depends(get_session),
