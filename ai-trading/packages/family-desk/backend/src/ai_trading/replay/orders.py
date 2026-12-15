@@ -1,8 +1,10 @@
 """Practice working orders: a limit, stop or stop-limit entry that waits on the tape. Pure: no database, no clock.
 
 A market entry never waits: it fills at the last print (`session.place_mark`). The three types here fill only on a LATER
-one-minute bar, so a fill is always something the tape proved after the order was placed, and the forward-only clock
-decides what may be read: `first_fill` looks at bars that CLOSE in `(since, target]` and nothing else.
+one-minute bar, so a fill is always something the tape proved after the order was placed. `first_fill` reads only bars
+that OPEN at or after the placement (`placed_at`) and CLOSE in `(since, target]`: the bar an order was placed inside is
+never read, because its prints before the placement cannot fill it. `since` is the clock's own forward-only mark, so a
+clock that stopped mid-bar still reads that bar once it is past.
 
 Fill rules (OHLC of one-minute bars; a buy is a Buy fill and a sell a Sell fill, whatever the name's position is when
 the order fills: the session nets it against the position, `session._place`):
@@ -122,12 +124,15 @@ def first_fill(
     bars_1m: pd.DataFrame,
     since: pd.Timestamp,
     target: pd.Timestamp,
+    placed_at: pd.Timestamp | None = None,
 ) -> tuple[Fill | None, pd.Timestamp | None]:
-    """`(the fill, the stop-limit trigger time)` over the bars that close in `(since, target]`. The second value is the
-    time the stop leg triggered (kept once known, so a later call reads only the limit leg); None for the other types.
-    `bars_1m` is indexed by bar open (UTC) with open/high/low/close; later bars are never read."""
+    """`(the fill, the stop-limit trigger time)` over the bars that open at or after `placed_at` (default `since`) and
+    close in `(since, target]`. The second value is the time the stop leg triggered (kept once known, so a later call
+    reads only the limit leg); None for the other types. `bars_1m` is indexed by bar open (UTC) with
+    open/high/low/close; later bars are never read."""
     closes = bars_1m.index + MINUTE
-    window = bars_1m[(closes > since) & (closes <= target)].sort_index()
+    opened_from = since if placed_at is None else placed_at
+    window = bars_1m[(bars_1m.index >= opened_from) & (closes > since) & (closes <= target)].sort_index()
     buy = side == "long"
     if window.empty:
         return None, triggered_at
@@ -214,11 +219,13 @@ def first_fill_across(
     minutes_of: Callable[[date], pd.DataFrame],
     since: pd.Timestamp,
     target: pd.Timestamp,
+    placed_at: pd.Timestamp | None = None,
 ) -> tuple[Fill | None, pd.Timestamp | None]:
-    """`first_fill` over bars that CLOSE in `(since, target]` however many data days that spans. `minutes_of(day)` is
-    the one-minute frame of a data day with its lookback sessions (`DayInputs.bars_1m`); the span is read in chunks of
-    `CHUNK_SESSIONS` sessions, one read each, and the first fill wins (a stop-limit whose stop fired in one chunk
-    carries its trigger time to the next, so only its limit leg is left). A gap fills at the open of the first bar
+    """`first_fill` over bars that open at or after `placed_at` and close in `(since, target]`, however many data days
+    that spans. `minutes_of(day)` is the one-minute frame of a data day with its lookback sessions
+    (`DayInputs.bars_1m`); the span is read in chunks of `CHUNK_SESSIONS` sessions, one read each, and the first fill
+    wins (a stop-limit whose stop fired in one chunk carries its trigger time to the next, so only its limit leg is
+    left). A gap fills at the open of the first bar
     after it (`first_fill`), so a stop crossed overnight fills at the next session's open, not at the stop.
     ponytail: no daily-range prefilter; a chunk is one vectorised pass over its frame, and a frame is read once."""
     fired = triggered_at
@@ -234,6 +241,7 @@ def first_fill_across(
             bars_1m=minutes_of(end_day),
             since=since,
             target=min(target, end.extended_close),
+            placed_at=placed_at,
         )
         if fill is not None:
             return fill, fired

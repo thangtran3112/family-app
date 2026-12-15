@@ -254,9 +254,9 @@ def _fills(
     target: pd.Timestamp,
 ) -> None:
     """Fill the working orders whose bars close in `(since, target]`, across however many data days that is. Each order
-    is read from the moment it was placed, and a Day order only up to its expiry. The fills of all the lanes are then
-    booked together, earliest first (ties by order id), so two orders that compete for one balance are settled in the
-    order the market proved them."""
+    is read only from bars that open at or after its placement, and a Day order only up to its expiry. The fills of
+    all the lanes are then booked together, earliest first (ties by order id), so two orders that compete for one
+    balance are settled in the order the market proved them."""
     found: list[tuple[orders_mod.Fill, int, int]] = []
     for lane in work:
         orders = [dict(o) for o in lane.orders or []]
@@ -280,6 +280,7 @@ def _fills(
                     minutes_of=lambda day, symbol=lane.symbol: svc.history.day_inputs(store, symbol, day).bars_1m,
                     since=start,
                     target=until,
+                    placed_at=_ts(order["placed_at"]),
                 )
             except ReplayDayError:  # no trades on a day for this name: nothing there to fill against
                 continue
