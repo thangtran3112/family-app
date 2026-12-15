@@ -183,7 +183,7 @@ type PaneSeriesApi =
   | { kind: "line"; series: ISeriesApi<"Line", Time> }
   | { kind: "histogram"; series: ISeriesApi<"Histogram", Time> };
 type Library = typeof import("lightweight-charts");
-type TickFormat = (time: Time, tickType: number) => string;
+type TickFormat = (time: Time) => string;
 type MainKind = "Candlestick" | "Bar" | "Line" | "Area";
 type MainSeries = ISeriesApi<SeriesType, Time>;
 /** A series the chart feeds in runs (`ChunkedSeries`): the price series, the volume, the session shading, each stretch of a line. */
@@ -638,8 +638,8 @@ export function MarketChart({
         const scale = currentChart.timeScale();
         return wholeAxisLabel(label, scale.timeToCoordinate(time), scale.width());
       };
-      const tickLabel = dayName || !(follow || clockTicks) ? (time: Time) => timeLabel(time) : (time: Time, tickType: number) => replayTickLabel(time, tickType);
-      const formatTick: TickFormat = (time, tickType) => wholeLabel(tickLabel(time, tickType), time);
+      const tickLabel = dayName || !(follow || clockTicks) ? (time: Time) => timeLabel(time) : (time: Time) => replayTickLabel(time, bars);
+      const formatTick: TickFormat = (time) => wholeLabel(tickLabel(time), time);
       tickFormat.current = formatTick;
       // The tags on the price axis (the overlays' last values, the level lines' numbers, the last price) are the numbers that matter; a tick label
       // under one is left out, never cut (D-181, D-196), and so is one the pane's edge would cut (D-199). The library prints a series' tag at the

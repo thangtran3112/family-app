@@ -288,11 +288,25 @@ export function formatChartClock(time: Time): string {
   return etClock.format(date);
 }
 
-/** Replay axes: time of day on time ticks, "Oct 22" on day ticks. `tickType` is the library's TickMarkType (3 and up are time ticks). */
-export function replayTickLabel(time: Time, tickType: number): string {
-  if (tickType >= 3) return formatChartClock(time);
+/**
+ * Replay axes: "Oct 22" on the tick where the New York day changes from the bar before it (the first bar counts as a change), the time of day on
+ * every other tick. The library's tick type is not used: it marks a day change from the UTC date, which in winter falls at 7 PM New York inside the
+ * extended hours, so the date was printed nine hours early and the real new day got none. `bars` must be in time order. The answer depends only
+ * on the bars, not on the order the library asks for labels in, so its label cache cannot change it.
+ */
+export function replayTickLabel(time: Time, bars: readonly ChartBar[]): string {
   if (typeof time === "object") return "";
-  return etMonthDay.format(new Date(typeof time === "number" ? time * 1000 : time));
+  const at = timeKey(time);
+  // The count of bars that start before the tick: the bar before it is the last of them.
+  let low = 0;
+  let high = bars.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (timeKey(chartTime(bars[mid]!.t)) < at) low = mid + 1;
+    else high = mid;
+  }
+  const newDay = low === 0 || etDay.format(new Date(timeKey(chartTime(bars[low - 1]!.t)) * 1000)) !== etDay.format(new Date(at * 1000));
+  return newDay ? etMonthDay.format(new Date(at * 1000)) : formatChartClock(time);
 }
 
 /** The library's axis type size (`layout.fontSize`, 12 by default): the chart sets no other. */

@@ -129,14 +129,48 @@ test("Practice markers on a bar that is not loaded are dropped; the rest come ou
   assert.deepEqual(markers.map((marker) => marker.time), [chartTime("2026-10-23T13:30:00Z"), chartTime("2026-10-23T13:45:00Z")]);
 });
 
-test("replay axes read as time of day, with the date on day ticks", () => {
+test("a replay tick reads as time of day, with the date on the tick where the New York day changes", () => {
   const time = chartTime("2026-10-23T14:07:00Z");
   assert.equal(formatChartClock(time), "10:07 AM");
   assert.equal(formatChartClock({ year: 2026, month: 10, day: 23 }), "");
-  assert.equal(replayTickLabel(time, 3), "10:07 AM");
-  assert.equal(replayTickLabel(time, 4), "10:07 AM");
-  assert.equal(replayTickLabel(time, 2), "Oct 23");
-  assert.equal(replayTickLabel({ year: 2026, month: 10, day: 23 }, 2), "");
+  const day = (t: string): ChartBar => ({ t, o: 1, h: 1, l: 1, c: 1 });
+  const bars = [day("2026-10-23T13:30:00Z"), day("2026-10-23T14:07:00Z")];
+  assert.equal(replayTickLabel(time, bars), "10:07 AM");
+  assert.equal(replayTickLabel({ year: 2026, month: 10, day: 23 }, bars), "");
+});
+
+// The library marks a day change from the UTC date, which in winter falls at 7 PM New York inside the extended hours.
+test("winter (EST): the 4 AM bar of Dec 12 is the day change, the 7 PM bar of Dec 11 is a time", () => {
+  const bar = (t: string): ChartBar => ({ t, o: 1, h: 1, l: 1, c: 1, ext: true });
+  const bars = [bar("2026-12-11T23:55:00Z"), bar("2026-12-12T00:00:00Z"), bar("2026-12-12T09:00:00Z")];
+  assert.equal(replayTickLabel(chartTime("2026-12-12T09:00:00Z"), bars), "Dec 12");
+  assert.equal(replayTickLabel(chartTime("2026-12-12T00:00:00Z"), bars), "07:00 PM");
+  assert.equal(replayTickLabel(chartTime("2026-12-11T23:55:00Z"), bars), "Dec 11", "the first bar has no earlier day, so it names its day");
+});
+
+test("summer (EDT): the day change is still the date and the other ticks still times", () => {
+  const bar = (t: string): ChartBar => ({ t, o: 1, h: 1, l: 1, c: 1, ext: true });
+  const bars = [bar("2026-07-14T23:59:00Z"), bar("2026-07-15T08:00:00Z"), bar("2026-07-15T13:30:00Z")];
+  assert.equal(replayTickLabel(chartTime("2026-07-15T08:00:00Z"), bars), "Jul 15");
+  assert.equal(replayTickLabel(chartTime("2026-07-15T13:30:00Z"), bars), "09:30 AM");
+});
+
+test("a day change across a weekend is the Monday's first bar, not the bar one tick earlier", () => {
+  const bar = (t: string): ChartBar => ({ t, o: 1, h: 1, l: 1, c: 1, ext: true });
+  // Friday Dec 11 4:00 PM ET, then nothing until Monday Dec 14.
+  const bars = [bar("2026-12-11T21:00:00Z"), bar("2026-12-14T09:00:00Z"), bar("2026-12-14T14:30:00Z")];
+  assert.equal(replayTickLabel(chartTime("2026-12-14T09:00:00Z"), bars), "Dec 14");
+  assert.equal(replayTickLabel(chartTime("2026-12-14T14:30:00Z"), bars), "09:30 AM");
+});
+
+test("a tick's label does not depend on the order the library asks for the ticks in (the library caches labels)", () => {
+  const bar = (t: string): ChartBar => ({ t, o: 1, h: 1, l: 1, c: 1, ext: true });
+  const bars = [bar("2026-12-11T23:55:00Z"), bar("2026-12-12T00:00:00Z"), bar("2026-12-12T09:00:00Z"), bar("2026-12-12T14:30:00Z")];
+  const times = bars.map((item) => chartTime(item.t));
+  const forward = times.map((time) => replayTickLabel(time, bars));
+  const backward = [...times].reverse().map((time) => replayTickLabel(time, bars)).reverse();
+  assert.deepEqual(backward, forward);
+  assert.deepEqual(forward, ["Dec 11", "07:00 PM", "Dec 12", "09:30 AM"]);
 });
 
 test("the data table's source time is the bar's ET day and time, never a raw UTC string (M4, V-Technicals-05)", () => {
