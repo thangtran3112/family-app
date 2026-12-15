@@ -518,13 +518,14 @@ export function inResumeWindow(visible: LogicalRange, lastIndex: number, rightPa
 }
 
 /**
- * The one place the "has strayed" flag changes, when the view is read (a drag, a zoom, a bar): back at the follow place (within `PARKED_TOLERANCE_PX`)
+ * The one place the "has strayed" flag is set when the view is read (a drag, a zoom, a bar), and cleared with it: while the view waits before the open
+ * (`waiting`) it is not strayed, so a drag made there is hers and the first bar cannot resume it; back at the follow place (within `PARKED_TOLERANCE_PX`)
  * clears it; inside the resume window it stays as it was (a drag of a bar or two from the follow place is hers and must not become a stray); farther
- * than the slack from the follow place and outside the window sets it. Clearing it on the other paths (a fit, a resume, Latest) is the same
- * state by construction: the view is at the follow place.
+ * than the slack from the follow place and outside the window sets it. A resume and Latest clear it on their own paths, to the same state; a fit needs no
+ * clear of its own, the read after it finds the view at the follow place or waiting.
  */
-export function nextStrayed(strayed: boolean, visible: LogicalRange, lastIndex: number, rightPad: number, parkedTo: number, widthPx: number): boolean {
-  if (followsNewest(true, visible, parkedTo, null, widthPx)) return false;
+export function nextStrayed(strayed: boolean, visible: LogicalRange, lastIndex: number, rightPad: number, parkedTo: number, widthPx: number, waiting = false): boolean {
+  if (waiting || followsNewest(true, visible, parkedTo, null, widthPx)) return false;
   if (inResumeWindow(visible, lastIndex, rightPad, widthPx)) return strayed;
   return strayed || Math.abs(visible.to - parkedTo) > resumeSlackBars(visible, widthPx);
 }

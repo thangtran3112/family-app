@@ -670,7 +670,7 @@ test("the resume window is 50 px of blank past the pad, at any zoom and plot wid
   }
 });
 
-test("the strayed flag: set by a trip away, kept inside the window, cleared at the follow place (F3)", () => {
+test("the strayed flag: set by a trip away, kept inside the window, cleared at the follow place and while the view waits before the open (F3)", () => {
   const newest = 6003;
   const edge = parkedEdge(null, newest, 10, null); // 6013
   const slots = 78;
@@ -696,8 +696,12 @@ test("the strayed flag: set by a trip away, kept inside the window, cleared at t
   assert.equal(followsNewest(true, view(edge - 3), edge, null, width, { strayed: flag, lastIndex: newest, rightPad: 10 }), true, "the next bar resumes");
   // Stray toward the blank (past the slack) sets it too.
   assert.equal(step(false, edge + 10), true, "10 bars into the blank");
-  // An interval switch starts again from false: the fit puts the view at the follow place, so the next read clears whatever it was.
-  assert.equal(step(true, edge), false, "at the follow place after a fit");
+  // A read at the follow place clears the flag, whatever it was.
+  assert.equal(step(true, edge), false, "at the follow place: cleared");
+  // A view that waits before the open is not strayed, though it was: a drag made there is hers, so the first bar cannot resume it.
+  assert.equal(nextStrayed(true, view(edge - 20), newest, 10, edge, width, true), false, "waiting before the open: cleared");
+  assert.equal(nextStrayed(true, view(edge - 20), newest, 10, edge, width), true, "the same view not waiting: still strayed");
+  assert.equal(followsNewest(true, view(edge - 2), edge, null, width, { strayed: false, lastIndex: newest, rightPad: 10 }), false, "the first bar leaves that drag where it is");
   // A zoom while strayed that lands in the window keeps it; one that lands outside keeps it too (nothing clears it but the follow place).
   assert.equal(nextStrayed(true, { from: edge - 40 + 1, to: edge - 2 }, newest, 10, edge, width), true, "zoomed in, in the window");
   assert.equal(nextStrayed(true, { from: edge - 300 + 1, to: edge - 40 }, newest, 10, edge, width), true, "zoomed out, outside the window");

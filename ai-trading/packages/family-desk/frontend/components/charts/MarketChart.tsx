@@ -927,7 +927,6 @@ export function MarketChart({
         if (follow) currentChart.timeScale().setVisibleLogicalRange(waiting ?? { from: Math.max(0, count - firstDraw), to: count - 1 + FOLLOW_RIGHT_PAD });
         else currentChart.timeScale().fitContent();
         fitKey.current = key;
-        strayed.current = false;
       } else if (keepRange) {
         currentChart.timeScale().setVisibleLogicalRange(keepRange);
       } else if (followsNewest(follow, visible, parkedEdge(waited.current, lastIndex.current, FOLLOW_RIGHT_PAD, visible), waiting, currentChart.timeScale().width(), { strayed: strayed.current, lastIndex: lastIndex.current, rightPad: FOLLOW_RIGHT_PAD })) {
@@ -944,11 +943,12 @@ export function MarketChart({
       reportView.current = () => {
         const range = currentChart.timeScale().getVisibleLogicalRange();
         const newest = lastIndex.current;
-        if (!follow || waited.current !== null || newest < 0 || range === null) return setLatest(null);
+        if (!follow || newest < 0 || range === null) return setLatest(null);
+        const waiting = waited.current !== null;
         const edge = parkedEdge(null, newest, FOLLOW_RIGHT_PAD, range);
         const width = currentChart.timeScale().width();
-        strayed.current = nextStrayed(strayed.current, range, newest, FOLLOW_RIGHT_PAD, edge, width);
-        if (followsNewest(true, range, edge, null, width)) return setLatest(null);
+        strayed.current = nextStrayed(strayed.current, range, newest, FOLLOW_RIGHT_PAD, edge, width, waiting);
+        if (waiting || followsNewest(true, range, edge, null, width)) return setLatest(null);
         const right = currentChart.priceScale("right").width() + LATEST_GAP_PX;
         const bottom = currentChart.timeScale().height() + LATEST_GAP_PX;
         setLatest((was) => (was !== null && was.right === right && was.bottom === bottom ? was : { right, bottom }));

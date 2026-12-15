@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { BrowserContext, Page } from "@playwright/test";
 import { chartPalette } from "../../lib/desk/chartPalette.ts";
 import { stepBar } from "./clock-helpers";
 import { expect, openDesk, prepareDesk, test } from "./helpers";
@@ -234,6 +234,73 @@ test("a view dragged back to the newest bar a little short of its place resumes 
   await page.keyboard.press("Enter");
   await expect(latest, "Enter on Latest resumes the follow").toBeHidden();
   expect(await page.evaluate(() => document.activeElement === document.body), "focus did not fall to the page").toBe(false);
+});
+
+const plotBox = async (page: Page) => (await page.locator("section[aria-label$='market chart'] canvas").first().boundingBox())!;
+
+/** A drag `dx` px across the plot, from 30% of its width (70% for a drag left), then until the canvas stops changing. */
+async function dragPlot(page: Page, dx: number) {
+  const plot = await plotBox(page);
+  const from = plot.x + plot.width * (dx < 0 ? 0.7 : 0.3);
+  const y = plot.y + plot.height / 3;
+  await page.mouse.move(from, y);
+  await page.mouse.down();
+  await page.mouse.move(from + dx, y, { steps: 12 });
+  await page.mouse.up();
+  await drawn(page);
+}
+
+/** Switches the chart's candle interval, and waits for the new feed and its drawing. */
+async function switchInterval(page: Page, name: "5m" | "15m") {
+  const fed = page.waitForResponse(/\/replay\/sessions\/\d+\/feed/);
+  await page.getByRole("group", { name: "Chart interval" }).getByRole("button", { name, exact: true }).click();
+  expect((await fed).ok()).toBeTruthy();
+  await expect(page.getByRole("group", { name: "Chart interval" }).getByRole("button", { name, exact: true, pressed: true })).toBeVisible();
+  await drawn(page);
+}
+
+/** A 5m lane on XOM, two bars in and following the newest bar, dragged 40% of the plot toward the blank: 30 bars or more out, so the view is strayed. */
+async function strayedOn5m(page: Page, context: BrowserContext) {
+  await prepareDesk(context);
+  const threadId = await createThreadByApi(context, { interval: "5m" });
+  const sessionId = await openLaneByApi(context, threadId, SYMBOL);
+  await openDesk(page, `/practice/replay?id=${sessionId}`);
+  await expect(page.getByRole("heading", { name: SYMBOL, level: 1 })).toBeVisible();
+  await expect(page.getByTestId("thread-clock-time")).toContainText("9:30:00");
+  await stepBar(page, 2);
+  await expect.poll(async () => (await readCandles(page)).right, { message: "following: the newest candle is near the right edge", timeout: 20_000 }).toBeGreaterThan(0.8);
+  await drawn(page);
+  const latest = page.getByRole("button", { name: "Latest", exact: true });
+  await expect(latest, "following: no Latest button").toBeHidden();
+  await dragPlot(page, -(await plotBox(page)).width * 0.4);
+  await expect(latest, "strayed: Latest shows").toBeVisible();
+  return { threadId, latest };
+}
+
+/** Moves the clock until the chart holds a bar it did not hold before: a new bar, or the first session bar of a chart waiting before the open. */
+async function stepUntilNewBar(page: Page) {
+  const bars = await sourceBars(page);
+  for (let step = 0; step < 4; step += 1) {
+    await stepBar(page);
+    await drawn(page);
+    if ((await sourceBars(page)) > bars) return;
+  }
+  throw new Error(`the chart still holds ${bars} bars after four steps of the clock`);
+}
+
+// The clock is at 9:40 after two 5m bars. A 15m switch here finds the first 15m session bar already on the chart (a 30 px drag leaves Latest shown), so
+// the view does not wait; the fit still puts a following view at the newest bar and clears the stray. The wait itself is covered by the node test.
+test("an interval switch while strayed puts the view back: Latest hides, and the next bars keep the newest candle in place (F3)", async ({ page, context }) => {
+  test.setTimeout(300_000);
+  const { latest } = await strayedOn5m(page, context);
+  await switchInterval(page, "15m");
+  await expect(latest, "the switch puts the view back: no Latest button").toBeHidden();
+  await stepUntilNewBar(page);
+  const first = await readCandles(page);
+  await stepBar(page);
+  await drawn(page);
+  expect(Math.abs((await readCandles(page)).right - first.right), "following: the next bar leaves the newest candle in place").toBeLessThan(0.02);
+  await expect(latest, "following again: no Latest button").toBeHidden();
 });
 
 test("a 5m lane with fewer pre-open bars than its first draw follows the newest bar from the first session bar on", async ({ page, context }) => {
