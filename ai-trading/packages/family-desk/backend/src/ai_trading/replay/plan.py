@@ -1066,6 +1066,12 @@ def _session_spec(plan: PracticePlan, day: date, symbol: str, thread: PracticeTh
     )
 
 
+def screen_names(candidates: list[dict[str, Any]], universe: list[str]) -> list[str]:
+    """The names a lane may open on and a live Screen reads: the scan's matches, then the plan's frozen universe. One
+    definition for `open_lane`'s check and for the warm-up (`replay/warm.py`), which loads exactly these."""
+    return list(dict.fromkeys([*(c["symbol"] for c in candidates), *universe]))
+
+
 def open_lane(db: Session, user_id: int, thread_id: int, symbol: str, svc: Services) -> ReplaySession:
     """The thread's lane on a name (`POST /threads/{id}/lanes`): her open one (resume), else a new one at T. Any name of
     the Screen or of the thread's frozen universe opens, and a position open on another name never blocks it. A lane
@@ -1085,7 +1091,7 @@ def open_lane(db: Session, user_id: int, thread_id: int, symbol: str, svc: Servi
             ReplaySession.thread_id == thread.id, ReplaySession.symbol == symbol, ReplaySession.status == "active"
         )
     ).first()
-    if existing is None and symbol not in {c["symbol"] for c in screen_.candidates} | set(plan.universe["symbols"]):
+    if existing is None and symbol not in screen_names(screen_.candidates, plan.universe["symbols"]):
         raise ReplayProblem(f"{symbol} is not on the Screen or in this thread's universe", path="symbol")
     clock = _utc(thread.clock_at)
     created = session_mod.open_lane(
