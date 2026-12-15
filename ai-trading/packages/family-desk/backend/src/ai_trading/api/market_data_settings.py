@@ -32,7 +32,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from ai_trading.api import status as status_api
-from ai_trading.api.auth import AuthedUser, get_current_user, get_data_sources, get_session
+from ai_trading.api.auth import AuthedUser, SessionDep, get_current_user, get_data_sources
 from ai_trading.data import routing as routing_store
 
 router = APIRouter(prefix="/api/desk/settings/market-data", tags=["settings"])
@@ -173,7 +173,7 @@ def _bridge_or_503(data_sources: DataSources) -> Any:
 @router.get("", response_model=MarketDataCardOut)
 def get_market_data(
     user: AuthedUser = Depends(get_current_user),
-    session: Session = Depends(get_session),
+    session: Session = SessionDep,
     data_sources: DataSources = Depends(get_data_sources),
 ) -> MarketDataCardOut:
     now = datetime.now(UTC)
@@ -230,7 +230,7 @@ def _reject(reason: str) -> HTTPException:
 def put_market_data(
     body: MarketDataChoiceBody,
     user: AuthedUser = Depends(get_current_user),
-    session: Session = Depends(get_session),
+    session: Session = SessionDep,
     data_sources: DataSources = Depends(get_data_sources),
 ) -> MarketDataChoiceOut:
     if not is_owner(user.email):

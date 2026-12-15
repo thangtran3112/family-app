@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from ai_trading.alerts import service
 from ai_trading.alerts.service import RuntimeDisabled, StrategyNotFound
 from ai_trading.alerts.universe import resolve
-from ai_trading.api.auth import AuthedUser, get_current_user, get_session
+from ai_trading.api.auth import AuthedUser, SessionDep, get_current_user
 from ai_trading.api.problems import problems_from_validation_error
 from ai_trading.api.schemas.alerts import (
     AlertStrategyCategory,
@@ -97,7 +97,7 @@ def _not_found() -> HTTPException:
 def validate_alert_strategy(
     body: AlertStrategyValidateIn,
     user: AuthedUser = Depends(get_current_user),
-    session: Session = Depends(get_session),
+    session: Session = SessionDep,
 ) -> AlertStrategyValidateOut:
     model, problems = _check(body.spec)
     if model is None:  # not even a spec: nothing to resolve
@@ -120,7 +120,7 @@ def list_alert_strategies(
     watchlist_id: int | None = None,
     sort: Literal["name", "last_fired", "status"] = "name",
     user: AuthedUser = Depends(get_current_user),
-    session: Session = Depends(get_session),
+    session: Session = SessionDep,
 ) -> list[dict[str, Any]]:
     if stub_enabled():
         return mvp_alerts.strategies(
@@ -142,7 +142,7 @@ def list_alert_strategies(
 def create_alert_strategy(
     body: AlertStrategyCreate,
     user: AuthedUser = Depends(get_current_user),
-    session: Session = Depends(get_session),
+    session: Session = SessionDep,
 ) -> dict[str, Any]:
     spec = _valid_spec(body.spec)
     if body.save_as == "on" and not alerts_runtime_enabled():
@@ -160,7 +160,7 @@ def create_alert_strategy(
 
 @router.get("/{strategy_id}", response_model=AlertStrategyDetailOut)
 def get_alert_strategy(
-    strategy_id: int, user: AuthedUser = Depends(get_current_user), session: Session = Depends(get_session)
+    strategy_id: int, user: AuthedUser = Depends(get_current_user), session: Session = SessionDep
 ) -> dict[str, Any]:
     if stub_enabled():
         return mvp_alerts.detail(_stub_row(strategy_id))
@@ -176,7 +176,7 @@ def update_alert_strategy(
     strategy_id: int,
     body: AlertStrategyUpdate,
     user: AuthedUser = Depends(get_current_user),
-    session: Session = Depends(get_session),
+    session: Session = SessionDep,
 ) -> dict[str, Any]:
     spec = _valid_spec(body.spec)
     if stub_enabled():
@@ -192,7 +192,7 @@ def update_alert_strategy(
 
 @router.delete("/{strategy_id}", status_code=204, response_model=None)
 def archive_alert_strategy(
-    strategy_id: int, user: AuthedUser = Depends(get_current_user), session: Session = Depends(get_session)
+    strategy_id: int, user: AuthedUser = Depends(get_current_user), session: Session = SessionDep
 ) -> None:
     if stub_enabled():
         _stub_row(strategy_id)  # the fixture has nothing to archive; the id must still exist
@@ -210,7 +210,7 @@ def pause_alert_strategy(
     strategy_id: int,
     body: AlertStrategyPauseIn,
     user: AuthedUser = Depends(get_current_user),
-    session: Session = Depends(get_session),
+    session: Session = SessionDep,
 ) -> dict[str, Any]:
     if stub_enabled():
         return mvp_alerts.pause(_stub_row(strategy_id), body.reason)
@@ -224,7 +224,7 @@ def pause_alert_strategy(
 
 @router.post("/{strategy_id}/resume", response_model=AlertStrategyOut)
 def resume_alert_strategy(
-    strategy_id: int, user: AuthedUser = Depends(get_current_user), session: Session = Depends(get_session)
+    strategy_id: int, user: AuthedUser = Depends(get_current_user), session: Session = SessionDep
 ) -> dict[str, Any]:
     if stub_enabled():
         row = _stub_row(strategy_id)
@@ -248,7 +248,7 @@ def list_alert_strategy_fires(
     request: Request,
     limit: int = Query(10, ge=1, le=200),
     user: AuthedUser = Depends(get_current_user),
-    session: Session = Depends(get_session),
+    session: Session = SessionDep,
 ) -> list[dict[str, Any]]:
     if stub_enabled():
         return mvp_alerts.fires(_stub_row(strategy_id), limit)

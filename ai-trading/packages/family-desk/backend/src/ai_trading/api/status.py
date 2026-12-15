@@ -10,7 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ai_trading.alerts.runtime import alert_state
-from ai_trading.api.auth import AuthedUser, get_current_user, get_data_sources, get_session
+from ai_trading.api.auth import AuthedUser, SessionDep, get_current_user, get_data_sources
 from ai_trading.api.schemas.common import Stamp
 from ai_trading.api.schemas.fundamental import ImportStateOut, StatusAiDailyOut, StatusOptionsOut
 from ai_trading.api.schemas.platform import StatusAlertsOut, StatusMarketOut, StatusScansOut
@@ -157,7 +157,7 @@ def _serving_vendors(data_sources: DataSources, quotes: Stamp) -> DataSourcesOut
 @router.get("/status", response_model=StatusOut)
 def status(
     user: AuthedUser = Depends(get_current_user),
-    session: Session = Depends(get_session),
+    session: Session = SessionDep,
     data_sources: DataSources = Depends(get_data_sources),
 ) -> StatusOut | dict[str, Any]:
     if stub_enabled():
