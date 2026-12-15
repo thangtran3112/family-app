@@ -1070,8 +1070,6 @@ def open_lane(db: Session, user_id: int, thread_id: int, symbol: str, svc: Servi
     """The thread's lane on a name (`POST /threads/{id}/lanes`): her open one (resume), else a new one at T. Any name of
     the Screen or of the thread's frozen universe opens, and a position open on another name never blocks it. A lane
     resumed behind the clock is lifted to it, the span she was away is recorded, and she can mark at once."""
-    threads_mod.get_thread(db, user_id, thread_id)  # a stranger's 404 before anything is loaded or locked
-    session_mod.prefetch_day(db, svc, thread_id, symbol)  # the name's bars, before the lock: a cold day is slow
     thread = threads_mod.get_thread(db, user_id, thread_id, lock=True)
     if thread.status == "closed":
         raise ReplayProblem(threads_mod.CLOSED_THREAD, path="threadId", status=409)
@@ -1104,7 +1102,7 @@ def open_lane(db: Session, user_id: int, thread_id: int, symbol: str, svc: Servi
         # never in front of her (an away span).
         created.away = add_span(list(created.away or []), _utc(created.revealed_through), lift)
         created.revealed_through, created.updated_at = lift.to_pydatetime(), svc.now()
-    db.commit()  # the lane is booked and the thread lock released before the caller builds its answer from bars
+    db.flush()
     return created
 
 

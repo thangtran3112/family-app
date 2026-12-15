@@ -60,6 +60,7 @@ from ai_trading.notify.channel import Channel, RuntimeGated
 from ai_trading.notify.dispatch import dispatch_pending
 from ai_trading.notify.slack import SlackChannel
 from ai_trading.notify.telegram import TelegramChannel
+from ai_trading.replay.warm import warm_tick
 
 logger = logging.getLogger(__name__)
 
@@ -85,6 +86,7 @@ _log_to_stdout()
 LOCK_TIMEOUT_MS = 10_000
 IDLE_IN_TRANSACTION_MS = 300_000
 TICK_INTERVAL_SECONDS = 60.0
+WARM_INTERVAL_SECONDS = 30.0
 DISPATCH_INTERVAL_SECONDS = 10.0
 
 _DATABASE_URL_VAR = "DESK_RUNTIME_DATABASE_URL"
@@ -149,6 +151,15 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
                     lambda session, now: tick(session, now=now),
                     app.state.session_factory,
                     interval=TICK_INTERVAL_SECONDS,
+                )
+            )
+        )
+        tasks.append(
+            asyncio.create_task(
+                _background_loop(
+                    lambda session, now: warm_tick(session, replay.app_services(app, app.state.data_sources)),
+                    app.state.session_factory,
+                    interval=WARM_INTERVAL_SECONDS,
                 )
             )
         )

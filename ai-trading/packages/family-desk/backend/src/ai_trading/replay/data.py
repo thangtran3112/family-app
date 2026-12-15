@@ -13,7 +13,8 @@ sessions (indicator warm-up and levels), 300 raw daily bars, and the day checks 
 import logging
 import threading
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 
@@ -136,10 +137,26 @@ class History:
         self._now = now
         self._lru: OrderedDict[tuple[str, date], DayInputs] = OrderedDict()
         self._lock = threading.Lock()  # request threads and the background warm share the LRU
+        self._loading: dict[str, threading.Lock] = {}  # one cold load per symbol at a time (see `loading`)
         self.series = SeriesCache()  # prepared display series over the decoded inputs (`replay/frames.py`)
         self.fetches = 0  # provider bar requests (one per contiguous run), for tests and the prep CLI
 
     # -- public ----------------------------------------------------------------------------------------------
+
+    def is_warm(self, symbol: str, day: date) -> bool:
+        with self._lock:
+            return (symbol, day) in self._lru
+
+    @contextmanager
+    def loading(self, symbol: str) -> Iterator[None]:
+        """Single-flight per symbol: a cold load (provider calls and blob inserts, then the LRU) runs one at a time, and
+        a second caller waits and finds the first one's result. Without it two loaders of one name insert the same
+        blobs from two transactions, and the second waits on the first's uncommitted row (or two of them wait on each
+        other's). Keyed by symbol, not day: adjacent days share their lookback blobs."""
+        with self._lock:
+            gate = self._loading.setdefault(symbol, threading.Lock())
+        with gate:
+            yield
 
     def day_inputs(self, store: BlobStore, symbol: str, day: date) -> DayInputs:
         key = (symbol, day)
@@ -148,6 +165,16 @@ class History:
             if found is not None:
                 self._lru.move_to_end(key)
                 return found
+        with self.loading(symbol):
+            with self._lock:
+                found = self._lru.get(key)  # the loader we waited for has filled it
+                if found is not None:
+                    self._lru.move_to_end(key)
+                    return found
+            return self._load_day(store, symbol, day)
+
+    def _load_day(self, store: BlobStore, symbol: str, day: date) -> DayInputs:
+        key = (symbol, day)
         sessions = [*prior_sessions(day), day]
         frames = self.minute_bars(store, symbol, sessions)
         today = frames.get(day)

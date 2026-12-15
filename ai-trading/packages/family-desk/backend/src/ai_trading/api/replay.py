@@ -95,16 +95,21 @@ router = APIRouter(
 )
 
 
-def get_services(request: Request, sources: DataSources = Depends(get_data_sources)) -> Services:
-    """The process-wide replay services, built once from `DataSources` (the fixture's under the stub flag)."""
-    cached = getattr(request.app.state, "replay_services", None)
+def app_services(app: Any, sources: DataSources) -> Services:
+    """The process-wide replay services, built once from `DataSources` (the fixture's under the stub flag). The
+    requests and the warm-up loop (`replay/warm.py`) share them, so the warm-up fills the LRU the requests read."""
+    cached = getattr(app.state, "replay_services", None)
     if cached is None:
         stub = fixture.stub_enabled()
         source = fixture.fixture_sources(sources) if stub else sources
         # The day list's earnings flag asks the live calendar providers; the stub fixture has none to ask.
         cached = Services(history=History(source), tape=Tape(source), sources=None if stub else source)
-        request.app.state.replay_services = cached
+        app.state.replay_services = cached
     return cached
+
+
+def get_services(request: Request, sources: DataSources = Depends(get_data_sources)) -> Services:
+    return app_services(request.app, sources)
 
 
 def _problem(message: str, path: str, status: int = 422) -> HTTPException:
@@ -627,7 +632,7 @@ def control_thread_clock(
     Forward only (422 on a `to` already past; a `to` equal to the clock changes nothing) and no later than `horizon`
     (422). Every position and working order is kept: orders fill as the clock crosses them, splits restate holdings, and
     each position is valued at the new time. A running clock stops at the horizon with `pause`."""
-    return _call(
+    _call(
         clock_mod.control,
         db,
         user.id,
@@ -638,6 +643,7 @@ def control_thread_clock(
         to=body.to,
         step=body.step,
     )
+    return _call(clock_mod.read, db, user.id, thread_id, services)
 
 
 # -- swing threads (02p): holds and weeks -----------------------------------------------------------------------

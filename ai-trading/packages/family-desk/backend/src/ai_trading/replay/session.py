@@ -50,7 +50,7 @@ from ai_trading.replay import orders as orders_mod
 from ai_trading.replay import positions as positions_mod
 from ai_trading.replay import signals as signals_mod
 from ai_trading.replay.cache import BlobStore, DbBlobStore
-from ai_trading.replay.data import DayInputs, History, ReplayDayError
+from ai_trading.replay.data import DayInputs, History
 from ai_trading.replay.model import (
     ENTRY_KINDS,
     EXIT_KINDS,
@@ -282,27 +282,10 @@ def _lock_thread(db: Session, session_id: int) -> PracticeThread | None:
     return db.execute(select(PracticeThread).where(PracticeThread.id == thread_id).with_for_update()).scalar_one()
 
 
-def prefetch_day(db: Session, svc: Services, thread_id: int | None, symbol: str) -> None:
-    """Load `symbol`'s bars of the data day of the thread's time BEFORE a writer takes the thread lock, so the day it
-    reads under the lock is in the cache and a cold load (the clock crossed into a new data day: ~1 minute of provider
-    calls for a big universe) never holds the row against every other request on the thread. A failure is left for the
-    locked path to raise with its own message."""
-    if thread_id is None:
-        return
-    at = db.execute(select(PracticeThread.clock_at).where(PracticeThread.id == thread_id)).scalar_one_or_none()
-    if at is None:
-        return
-    try:
-        svc.history.day_inputs(svc.store_factory(db), symbol, positions_mod.data_day(_ts(at)))
-    except (ReplayDayError, ProviderError):
-        pass
-
-
 def _lock_and_settle(db: Session, svc: Services, user_id: int, session_id: int) -> PracticeThread | None:
     """`_lock_thread`, then bring a running thread clock to now (ADR-0018). A stranger gets the 404 before any lock or
     write, so it cannot move another user's clock."""
-    row = get_row(db, user_id, session_id)
-    prefetch_day(db, svc, row.thread_id, row.symbol)
+    get_row(db, user_id, session_id)
     thread = _lock_thread(db, session_id)
     if thread is not None:
         _clock().settle(db, svc, thread)
@@ -318,9 +301,7 @@ def _refuse_closed(thread: PracticeThread | None) -> None:
 
 def settle_thread(db: Session, svc: Services, thread_id: int | None) -> None:
     """`clock.settle` for a read: a cheap look first, so a paused clock (the usual case) takes no lock and writes
-    nothing; a running one is locked, brought to now and COMMITTED here, which releases the lock before the caller
-    loads whatever it came to read (a Screen, a frame, an account: cold days of bars take a minute). Only callers that
-    have written nothing yet may use it: the commit ends their transaction."""
+    nothing; a running one is locked, brought to now and committed with the request."""
     if thread_id is None:
         return
     running = db.execute(
@@ -329,7 +310,7 @@ def settle_thread(db: Session, svc: Services, thread_id: int | None) -> None:
     if running:
         thread = db.execute(select(PracticeThread).where(PracticeThread.id == thread_id).with_for_update()).scalar_one()
         _clock().settle(db, svc, thread)
-        db.commit()  # the lock covers the settle only (expire_on_commit is off: the caller's rows stay loaded)
+        db.flush()  # a caller that refreshes the thread next must find what the settle wrote
 
 
 def _watching(ctx: Ctx, previous: pd.Timestamp, clock: pd.Timestamp, *, needs_running: bool = False) -> bool:

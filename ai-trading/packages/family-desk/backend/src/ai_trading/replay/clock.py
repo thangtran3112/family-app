@@ -358,8 +358,7 @@ def control(
     The clock is settled first, so a speed change or a pause never re-prices time that already passed. `to` and `step`
     are forward only (a `to` in the past is a 422 on `to`; `to` equal to the clock changes nothing) and no later than
     the `horizon` (422): no close, no open, no weekend and no stop of hers stops them or a run, and none of them
-    closes a position. A request that is refused leaves the speed and the Play state alone. The move is committed before
-    the answer is built, so the thread's row lock is held for the move and not for the bars the answer reads."""
+    closes a position. A request that is refused leaves the speed and the Play state alone."""
     thread = threads_mod.get_thread(db, user_id, thread_id, lock=True)
     if thread.clock_at is None:
         raise ReplayProblem(NO_CLOCK, path="clock", status=409)
@@ -401,7 +400,7 @@ def control(
     elif running is False:
         thread.clock_running, thread.clock_anchor_at = False, None
     thread.updated_at = now
-    db.commit()  # the lock covers the settle and the moves only: the account below prices holdings from bars
+    db.flush()
     return view(db, svc, thread)
 
 
