@@ -39,9 +39,13 @@ EARLIEST_DAY = date(2016, 1, 4)  # Alpaca's SIP history floor
 LOOKBACK_SESSIONS = 10
 DAILY_BARS = 300
 EMBARGO = timedelta(minutes=15)
-# Decoded (symbol, day) inputs kept in memory: about 0.5 MB each (11 sessions of 1-minute bars). 64 holds one full
-# 49-name day and more; a read past it re-decodes from the blob cache, never from the provider (measured in A7).
-LRU_DAYS = 64
+# Decoded (symbol, day) inputs kept in memory: about 0.6 MB each (11 sessions x 960 extended-hours minutes = 10,560
+# rows; measured 0.59 MB of bars and 0.01 MB of daily). The warm-up (`replay/warm.py`) loads a running thread's NEXT
+# day beside the current one, so the cache holds two days of the universe (49 names) and of a thread's lanes (up to
+# about 10) for each of the two owners: 2 x 59 x 2 = 236, so 256, about 154 MB at most. A read past it re-decodes from
+# the blob cache, never from the provider.
+LRU_DAYS = 256
+GATE_WAIT_S = 30.0  # the longest a cold load waits for another loader of the same name (see `History.loading`)
 _DAILY_LOOKBACK_DAYS = 460  # calendar days that hold 300 sessions with room for holidays
 _BARS_FEED = "sip"
 
@@ -151,12 +155,24 @@ class History:
     def loading(self, symbol: str) -> Iterator[None]:
         """Single-flight per symbol: a cold load (provider calls and blob inserts, then the LRU) runs one at a time, and
         a second caller waits and finds the first one's result. Without it two loaders of one name insert the same
-        blobs from two transactions, and the second waits on the first's uncommitted row (or two of them wait on each
-        other's). Keyed by symbol, not day: adjacent days share their lookback blobs."""
+        blobs from two transactions, and the second waits on the first's uncommitted row. Keyed by symbol, not day:
+        adjacent days share their lookback blobs.
+
+        Invariant: a loader holds ONE symbol gate at a time (no loader calls another gated loader inside its own), so
+        gates cannot form a wait cycle. The wait is bounded: after `GATE_WAIT_S` the caller logs and loads on its own
+        (a duplicate fetch, never a stuck request). Callers that load cold data that is not behind a gate
+        (`positions.split_events`' `daily_bars`, the Screen's `asof_frames`) are covered by blob-level
+        `ON CONFLICT DO NOTHING` only."""
         with self._lock:
             gate = self._loading.setdefault(symbol, threading.Lock())
-        with gate:
+        held = gate.acquire(timeout=GATE_WAIT_S)
+        if not held:
+            log.warning("cold load of %s waited %.0fs for another loader: loading it again", symbol, GATE_WAIT_S)
+        try:
             yield
+        finally:
+            if held:
+                gate.release()
 
     def day_inputs(self, store: BlobStore, symbol: str, day: date) -> DayInputs:
         key = (symbol, day)

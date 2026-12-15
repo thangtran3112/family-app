@@ -72,6 +72,7 @@ from ai_trading.replay import plan as plan_mod
 from ai_trading.replay import session as svc_mod
 from ai_trading.replay import threads as threads_mod
 from ai_trading.replay import universe_days as universe_mod
+from ai_trading.replay import warm as warm_mod
 from ai_trading.replay.data import History, ReplayDayError
 from ai_trading.replay.session import ReplayProblem, Services, SessionNotFound
 from ai_trading.replay.tape import Tape
@@ -632,6 +633,8 @@ def control_thread_clock(
     Forward only (422 on a `to` already past; a `to` equal to the clock changes nothing) and no later than `horizon`
     (422). Every position and working order is kept: orders fill as the clock crosses them, splits restate holdings, and
     each position is valued at the new time. A running clock stops at the horizon with `pause`."""
+    if body.to is not None:  # before any row lock: the target day loads while the thread is free
+        _call(warm_mod.warm_for_jump, db, services, user.id, thread_id, body.to)
     _call(
         clock_mod.control,
         db,
@@ -701,5 +704,6 @@ def open_thread_lane(
 ) -> dict[str, Any]:
     """Open her lane on a name (or resume it): one book per name for the thread's life, at the thread's time. Any name
     of the Screen or of the thread's universe opens, and a position open on another name never blocks the switch."""
+    _call(warm_mod.warm_for_lane, db, services, user.id, thread_id, body.symbol)  # before the thread lock
     row = _call(plan_mod.open_lane, db, user.id, thread_id, body.symbol, services)
     return _with_thread(db, svc_mod.session_out(_call(svc_mod.context, db, services, row)), row.thread_id)
