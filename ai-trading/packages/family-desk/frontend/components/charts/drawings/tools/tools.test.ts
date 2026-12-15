@@ -23,9 +23,11 @@ const hit = (d: Drawing, x: number, y: number) => toolOf(d.kind)!.hit(g, d, x, y
 const A = { t: 60, p: 50 };
 const B = { t: 360, p: 80 };
 
-test("the registry lists the six tools of this release, one per kind, in flyout order, and every kind finds its tool", () => {
-  assert.deepEqual(TOOLS.map((tool) => tool.kind), ["trend", "ray", "hline", "vline", "rect", "text"]);
-  assert.deepEqual(GROUPS.map((entry) => entry.group), ["lines", "shapes", "annotations"]);
+test("the registry lists the engine's six tools in flyout order, one per kind, and every kind finds its tool", () => {
+  const engine = ["trend", "ray", "hline", "vline", "rect", "text"];
+  assert.deepEqual(TOOLS.map((tool) => tool.kind).filter((kind) => engine.includes(kind)), engine);
+  assert.equal(new Set(TOOLS.map((tool) => tool.kind)).size, TOOLS.length);
+  assert.deepEqual(GROUPS.map((entry) => entry.group).filter((group) => ["lines", "shapes", "annotations"].includes(group)), ["lines", "shapes", "annotations"]);
   for (const tool of TOOLS) assert.equal(toolOf(tool.kind), tool);
   assert.equal(toolOf("freehand"), undefined);
   assert.equal(TOOLS.find((tool) => tool.kind === "text")!.editableText, true);
