@@ -75,8 +75,9 @@ export type ServerSeries = {
 };
 
 /**
- * Series for the bars (02m §f decision 5). The live workspace computes them in the browser; the Practice replay passes `server`, the values the
- * server computed from the same cut as the price (ADR-0022), and nothing is computed here. VWAP is intraday only.
+ * Series for the bars (02m §f decision 5). The live workspace computes them in the browser. The Practice replay passes `server`, the values the
+ * server computed from the same cut as the price (ADR-0022): VWAP, EMA 9 and 21, RSI and MACD are not computed here. The chart extras (SMA, Bollinger,
+ * Stochastic, ATR) still are, from the bars passed in, which are revealed bars only (ADR-0027). VWAP is intraday only.
  */
 export function buildChartSeries(
   bars: Bars["bars"],

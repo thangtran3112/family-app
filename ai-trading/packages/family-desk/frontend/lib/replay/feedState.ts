@@ -10,6 +10,7 @@ import type {
   ReplayInterval,
   ReplayLevels,
   ReplayPace,
+  ReplaySession,
   ReplaySignal,
   TapeFeed,
 } from "./schemas.ts";
@@ -191,6 +192,17 @@ export const syncTarget = (view: Pick<ReplayView, "revealedThrough"> | null) => 
 export function ordersClosedSince(held: readonly PracticeOrder[], incoming: readonly PracticeOrder[]): PracticeOrder[] {
   const heldStatus = new Map(held.map((order) => [order.id, order.status]));
   return incoming.filter((order) => order.status !== "working" && heldStatus.get(order.id) !== order.status);
+}
+
+/**
+ * The lane's held book after an advance answer: its orders, and the thread header. The clock settles every lane's resting orders in whichever lane
+ * asks, so another lane's fill moves the thread balance with nothing of it in this lane's orders: the header on the answer is the only word of it.
+ * Returns `session` itself when the answer changes neither.
+ */
+export function sessionAfterAdvance(session: ReplaySession, delta: ReplayDelta): ReplaySession {
+  const orders = delta.orders.length > 0 ? delta.orders : session.orders;
+  const thread = delta.thread ?? session.thread;
+  return orders === session.orders && thread === session.thread ? session : { ...session, orders, thread };
 }
 
 /** The fill toast's prices: the fill prices of the orders that filled, joined; "" when none did (a cancel says no price). */

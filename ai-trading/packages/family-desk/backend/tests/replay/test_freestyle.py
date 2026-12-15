@@ -254,6 +254,28 @@ def test_a_resting_stop_sell_fills_inside_a_multi_day_jump_at_the_gap_open(db_se
     assert portfolio(db_session, svc, thread)["account"]["balance"] == 49_000.0
 
 
+def test_a_sync_answers_the_thread_balance_a_fill_on_another_lane_changed(
+    db_session, user_id, svc, world, wall
+) -> None:
+    """The clock settles every lane's resting orders in whichever lane syncs first. That answer carries its own lane's
+    orders only, so the balance another lane's fill moved must ride on it, or the lane's page keeps the old one."""
+    bend(world, "FLAT", 1, "04:00", None, open=40.0, high=40.0, low=40.0, close=40.0)  # Tuesday gaps down to 40
+    thread = start(db_session, user_id, svc)
+    flat, gapper = lane(db_session, user_id, svc, thread, "FLAT"), lane(db_session, user_id, svc, thread, "GAPPER")
+    mark(db_session, user_id, svc, flat, "long_entry", shares=100)
+    order(db_session, user_id, svc, flat, "sell", "stop", stopPrice=48.0, timeInForce="gtc")
+    before = sync(db_session, user_id, svc, gapper)
+    assert before["thread"]["balance"] == 50_000.0
+
+    control(db_session, user_id, svc, thread, running=True, speed=10)
+    wall[0] += timedelta(hours=7, minutes=30)  # the clock crosses Tuesday 04:01 with no request
+
+    after = sync(db_session, user_id, svc, gapper)  # GAPPER's sync settles FLAT's stop
+
+    assert after["orders"] == []  # FLAT's order is not in GAPPER's answer
+    assert after["thread"] == {**before["thread"], "balance": 49_000.0}
+
+
 def test_a_day_order_expires_at_its_session_end_and_does_not_fill_the_next_day(db_session, user_id, svc, world) -> None:
     bend(world, "FLAT", 1, "10:00", None, open=40.0, high=40.0, low=40.0, close=40.0)  # Tuesday trades at 40
     thread = start(db_session, user_id, svc)
