@@ -217,6 +217,9 @@ export type ChartMarkerInput = {
 
 const etDay = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" });
 
+/** The New York calendar day of an instant (seconds), as "2026-12-14": equal strings are the same day. */
+export const etDayKey = (seconds: number): string => etDay.format(new Date(seconds * 1000));
+
 function markerStyle(marker: ChartMarkerInput): Pick<SeriesMarkerBar<Time>, "position" | "shape" | "color" | "text"> {
   switch (marker.kind) {
     case "pattern": return { position: "belowBar", shape: "arrowUp", color: "#F2F2F4", text: marker.label };
@@ -280,6 +283,9 @@ export function crosshairPoint(
 // The library asks for a label of every tick on every redraw, and a new bar redraws: build each New York format once (D-217).
 const etClock = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "2-digit", minute: "2-digit" });
 const etMonthDay = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", month: "short", day: "numeric" });
+
+/** "Dec 12": the New York date of an instant (seconds), the format the replay axis prints at a day change. */
+export const formatEtDate = (seconds: number): string => etMonthDay.format(new Date(seconds * 1000));
 
 /** "10:05 AM" in New York; empty for a business-day time (daily bars have no clock). */
 export function formatChartClock(time: Time): string {

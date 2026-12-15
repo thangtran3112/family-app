@@ -49,6 +49,8 @@ import {
   type CrosshairPoint,
   type SeriesFed,
 } from "@/lib/chart-data";
+import { dayBoundaries, type DayBoundaries } from "@/lib/chart-day-boundaries";
+import { DaySeparatorPrimitive } from "./DaySeparatorPrimitive";
 import styles from "./MarketChart.module.css";
 
 export type MarketChartOverlay = {
@@ -370,6 +372,9 @@ export function MarketChart({
   const crosshairCallback = useRef(onCrosshair);
   const seriesReady = useRef(onSeriesReady);
   const reportedSeries = useRef<MainSeries | null>(null);
+  // The New York day changes of the bars shown (replay charts), drawn by `DaySeparatorPrimitive` on the newest run of the price series; a new bar extends the answer.
+  const days = useRef<{ bars: readonly ChartBar[]; known: DayBoundaries | null }>({ bars: [], known: null });
+  const separators = useRef<{ primitive: DaySeparatorPrimitive; series: MainSeries } | null>(null);
   const fitKey = useRef<string | null>(null);
   const lastIndex = useRef(-1);
   // The range the view waited at before the open, while it did (`parkedEdge`).
@@ -529,6 +534,8 @@ export function MarketChart({
       cancelled = true;
       resizeWatch?.disconnect();
       reportedSeries.current = null;
+      separators.current = null;
+      days.current = { bars: [], known: null };
       seriesReady.current?.(null);
       detachPinch?.();
       detachRelabel?.();
@@ -893,6 +900,35 @@ export function MarketChart({
         reportedSeries.current = mainRuns.tail ?? null;
         seriesReady.current?.(mainRuns.tail ? { chart: currentChart, series: mainRuns.tail } : null);
       }
+
+      // The day separators (replay charts, intraday): the boundaries are extended by the bars added since the last pass, and the primitive sits on the newest run
+      // of the price series, moved when that run is a new one. The count it drew last is on the container for the e2e specs (a canvas cannot be queried).
+      const wantSeparators = follow && !moneyAxis && interval !== "1d" && interval !== "1w";
+      const known = days.current.known;
+      const boundaries = wantSeparators ? dayBoundaries(bars, known) : null;
+      days.current = { bars, known: boundaries };
+      const placedSeparators = separators.current;
+      if (placedSeparators && (!wantSeparators || placedSeparators.series !== mainRuns.tail)) {
+        try {
+          placedSeparators.series.detachPrimitive(placedSeparators.primitive);
+        } catch {
+          // the run went first (a chart-type change), and took its primitives with it
+        }
+        separators.current = null;
+        if (!wantSeparators) container.current?.removeAttribute("data-day-separators");
+      }
+      if (wantSeparators && mainRuns.tail && !separators.current) {
+        const primitive = new DaySeparatorPrimitive({
+          bars: () => days.current.bars,
+          at: () => days.current.known?.at ?? [],
+          drawn: (count) => {
+            const wrap = container.current;
+            if (wrap && wrap.dataset.daySeparators !== String(count)) wrap.dataset.daySeparators = String(count);
+          },
+        });
+        mainRuns.tail.attachPrimitive(primitive);
+        separators.current = { primitive, series: mainRuns.tail };
+      } else if (separators.current && boundaries?.at !== known?.at) separators.current.primitive.refresh();
 
       const placed = markersFed.current;
       // No markers before and none now: a new bar has nothing to place, and setting an empty list still invalidates the chart (D-217).
