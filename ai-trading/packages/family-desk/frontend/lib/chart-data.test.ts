@@ -272,7 +272,7 @@ test("an update moves a followed chart to its newest bar from the first session 
   // 6000 lookback bars, the session opens at index 6000; the view is 100 slots wide with the newest bar 10 from its right edge.
   const open = pinnedRange(6000, 6000, 99, 90);
   assert.deepEqual(open, { from: 5910, to: 6009 }, "before the open the view waits, with 90 lookback bars in view and the open 9 slots from its right edge (D-220)");
-  const parked = (waited: ReturnType<typeof pinnedRange>, last: number) => parkedEdge(waited, last, 10);
+  const parked = (waited: ReturnType<typeof pinnedRange>, last: number) => parkedEdge(waited, last, 10, null);
   assert.equal(followsNewest(true, { from: 5910, to: 6009 }, parked(open, 5999), open), false, "no session bar yet: it keeps waiting");
   // The first session bar arrives (the clock moved: Step, Play, a Pause in another window, the clock route): `waiting` is gone and the
   // view was parked where it waited, so it follows. Nothing of this depends on where the data came from.
@@ -298,16 +298,16 @@ test("a lane with fewer pre-open bars than its first draw follows from the first
   // 5m: 66 pre-open bars (04:00 to 09:30), a first draw of 78: the waiting range is 87 slots wide from bar 0, so its edge (87) is not newest + pad (75).
   const waiting5 = pinnedRange(66, 66, 87, 78);
   assert.deepEqual(waiting5, { from: 0, to: 87 });
-  assert.equal(followsNewest(true, { from: 0, to: 87 }, parkedEdge(waiting5, 65, 10), pinnedRange(67, 66, 87, 78)), true, "5m: the first session bar moves the view to its newest bar");
+  assert.equal(followsNewest(true, { from: 0, to: 87 }, parkedEdge(waiting5, 65, 10, null), pinnedRange(67, 66, 87, 78)), true, "5m: the first session bar moves the view to its newest bar");
   assert.equal(followsNewest(true, { from: 0, to: 87 }, 65 + 10, pinnedRange(67, 66, 87, 78)), false, "(an edge compared with newest + pad would lose the follow at the open)");
   // 15m: 20 pre-open bars, a first draw of 26.
   const waiting15 = pinnedRange(20, 20, 35, 26);
   assert.deepEqual(waiting15, { from: 0, to: 35 });
-  assert.equal(followsNewest(true, { from: 0, to: 35 }, parkedEdge(waiting15, 19, 10), pinnedRange(21, 20, 35, 26)), true, "15m: the same");
+  assert.equal(followsNewest(true, { from: 0, to: 35 }, parkedEdge(waiting15, 19, 10, null), pinnedRange(21, 20, 35, 26)), true, "15m: the same");
   // She moved the view while it waited: the open leaves it alone.
-  assert.equal(followsNewest(true, { from: 0, to: 60 }, parkedEdge(waiting5, 65, 10), pinnedRange(67, 66, 87, 78)), false, "a view she moved while it waited stays hers");
+  assert.equal(followsNewest(true, { from: 0, to: 60 }, parkedEdge(waiting5, 65, 10, null), pinnedRange(67, 66, 87, 78)), false, "a view she moved while it waited stays hers");
   // After the open the edge is newest + pad.
-  assert.equal(parkedEdge(null, 66, 10), 76);
+  assert.equal(parkedEdge(null, 66, 10, null), 76);
 });
 
 test("a value line is one run per stretch of values: a gap of no value is never joined across (D-231)", () => {
@@ -564,4 +564,19 @@ test("a feed given up half way is not recorded as done: the next one sends every
   while (!again.next().done);
   assert.equal(series.held.size, 6, "the whole series is there");
   assert.equal(series.steps, 3);
+});
+
+test("a view zoomed in to fewer bars than the pad is parked at the offset the library can hold (it keeps two bars on screen)", () => {
+  // 8 bars in view: the offset is at most 6, so the newest bar (6003) sits at 6009 and the right edge of the view is there, not at 6013.
+  const eight = { from: 6002, to: 6009 };
+  assert.equal(parkedEdge(null, 6003, 10, eight), 6009);
+  assert.equal(followsNewest(true, eight, parkedEdge(null, 6003, 10, eight), null), true, "parked at the clamped offset: it follows");
+  // Two bars in view: offset 0, the newest bar is the right edge.
+  const two = { from: 6002, to: 6003 };
+  assert.equal(parkedEdge(null, 6003, 10, two), 6003);
+  assert.equal(followsNewest(true, two, parkedEdge(null, 6003, 10, two), null), true);
+  // Wide enough for the pad: it is the pad.
+  assert.equal(parkedEdge(null, 6003, 10, { from: 5914, to: 6013 }), 6013);
+  // A zoomed-in view she then moved is hers.
+  assert.equal(followsNewest(true, { from: 5990, to: 5997 }, parkedEdge(null, 6003, 10, { from: 5990, to: 5997 }), null), false);
 });

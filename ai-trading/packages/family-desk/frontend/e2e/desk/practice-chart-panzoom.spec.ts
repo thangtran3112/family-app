@@ -19,8 +19,16 @@ type Candles = {
   /** How many bars are in view: runs of candle columns. */
   bars: number;
   /** The first 60 candle columns from the left edge, far from the newest bar. A view that has not moved has the same ones after a new bar (a shift of one bar moves every one of them), a zoom or a scroll changes them. */
-  columns: string;
+  columns: number[];
 };
+
+/** The same view: the first candle column in the same place (a slide of a bar moves it, even in a wide view) and nearly all the columns of the smaller list in the other (a new bar can rescale the price axis, and a tiny candle in the lookback then comes or goes). */
+function sameView(a: Candles, b: Candles): boolean {
+  if (a.columns.length === 0 || b.columns.length === 0) return a.columns.length === b.columns.length;
+  const [small, large] = a.columns.length <= b.columns.length ? [a.columns, b.columns] : [b.columns, a.columns];
+  const inLarge = new Set(large);
+  return Math.abs(a.columns[0]! - b.columns[0]!) <= 1 && small.filter((x) => inLarge.has(x)).length >= small.length * 0.85;
+}
 
 async function readCandles(page: Page): Promise<Candles> {
   const plot = page.locator("section[aria-label$='market chart'] canvas").first();
@@ -47,13 +55,19 @@ async function readCandles(page: Page): Promise<Candles> {
       if (candle && !inside) bars += 1;
       inside = candle;
     }
-    return { right: right < 0 ? -1 : right / width, bars, columns: columns.join(",") };
+    return { right: right < 0 ? -1 : right / width, bars, columns };
   }, [chartPalette.up, chartPalette.down]);
+}
+
+/** The bars the chart has, from its data table's summary (the table is closed: the count is in the summary). */
+async function sourceBars(page: Page): Promise<number> {
+  const summary = (await page.locator("summary", { hasText: "Chart data table" }).first().textContent()) ?? "";
+  return Number(/(\d+) source bars/.exec(summary)?.[1] ?? -1);
 }
 
 for (const clock of ["paused", "running at 10x"] as const) {
   test(`a replay chart can be dragged and zoomed, and a new bar leaves the view where she put it, clock ${clock}`, async ({ page, context }) => {
-    test.setTimeout(300_000);
+    test.setTimeout(clock === "paused" ? 300_000 : 900_000);
     await prepareDesk(context);
     const threadId = await createThreadByApi(context, { interval: "5m" });
     const sessionId = await openLaneByApi(context, threadId, SYMBOL);
@@ -62,19 +76,20 @@ for (const clock of ["paused", "running at 10x"] as const) {
     await expect(page.getByTestId("thread-clock-time")).toContainText("9:30:00");
     await stepBar(page, 2);
     if (clock === "running at 10x") await playByApi(context, threadId, 10);
-    // The clock is on the server: a running clock answers each poll (every 2 s) with the forming bar changed, and a paused one needs its bars stepped.
+    // The clock is on the server: a paused one needs its bars stepped, a running one brings a bar every 30 s at 10x (5m): wait for a real one, not a fixed time.
     const settle = async () => {
       if (clock === "paused") await stepBar(page);
-      else await page.waitForTimeout(5_000);
+      else {
+        const before = await sourceBars(page);
+        await expect.poll(() => sourceBars(page), { message: "the running clock reveals a new bar", timeout: 90_000, intervals: [1_000] }).toBeGreaterThan(before);
+      }
       await page.waitForTimeout(500);
     };
-    /** The view must be where it was: the same candle columns and bars in view after the next bar. */
+    /** The view must be where it was: the same candle columns in view after the next bar (a zoom changes them too). */
     const staysPut = async (what: string, before: Candles) => {
       await settle();
       const after = await readCandles(page);
-      expect(after.columns, `${what}: the next bar leaves the view where it was`).toBe(before.columns);
-      // (a new candle can come into view at the edge: one bar more or less is the same zoom)
-      expect(Math.abs(after.bars - before.bars), `${what}: and its zoom`).toBeLessThanOrEqual(1);
+      expect(sameView(after, before), `${what}: the next bar leaves the view where it was`).toBe(true);
     };
     const moved = async (message: string, change: (now: Candles) => boolean, then?: Candles) => {
       await expect.poll(async () => change(await readCandles(page)), { message, timeout: 10_000 }).toBe(true);
@@ -107,7 +122,7 @@ for (const clock of ["paused", "running at 10x"] as const) {
     };
     const before = await readCandles(page);
     await drag(-plot.width / 8);
-    const ahead = await moved("drag left pans toward the blank space", (now) => now.columns !== before.columns);
+    const ahead = await moved("drag left pans toward the blank space", (now) => !sameView(now, before));
     await staysPut("drag left", ahead);
 
     // Drag right (back in time) by more than the blank space: a candle reaches the right edge, and the next bar leaves it so.
@@ -126,7 +141,7 @@ for (const clock of ["paused", "running at 10x"] as const) {
     await page.keyboard.down("Control");
     for (let tick = 0; tick < 8; tick += 1) await page.mouse.wheel(0, 700);
     await page.keyboard.up("Control");
-    const pinched = await moved("a pinch zooms out", (now) => now.columns !== zoomed.columns);
+    const pinched = await moved("a pinch zooms out", (now) => !sameView(now, zoomed));
     await staysPut("pinch", pinched);
   });
 }
@@ -154,5 +169,29 @@ test("a 5m lane with fewer pre-open bars than its first draw follows the newest 
   for (let bar = 1; bar <= 3; bar += 1) {
     await stepBar(page);
     await expect.poll(async () => (await readCandles(page)).right, { message: `bar ${bar}: the newest candle is near the right edge`, timeout: 20_000 }).toBeGreaterThan(0.8);
+  }
+});
+
+test("a view zoomed in to a few bars at the right edge keeps its newest bar in view as the clock moves", async ({ page, context }) => {
+  test.setTimeout(240_000);
+  await prepareDesk(context);
+  const threadId = await createThreadByApi(context, { interval: "5m" });
+  const sessionId = await openLaneByApi(context, threadId, SYMBOL);
+  await openDesk(page, `/practice/replay?id=${sessionId}`);
+  await expect(page.getByRole("heading", { name: SYMBOL, level: 1 })).toBeVisible();
+  await expect(page.getByTestId("thread-clock-time")).toContainText("9:30:00");
+  await stepBar(page, 2);
+  const plot = (await page.locator("section[aria-label$='market chart'] canvas").first().boundingBox())!;
+  await expect.poll(async () => (await readCandles(page)).right, { timeout: 20_000 }).toBeGreaterThan(0.8);
+
+  // The library keeps two bars on screen, so a view zoomed in that far can hold the newest bar no further than (bars in view - 2) slots from its right edge, not 10:
+  // the view is still parked at the newest bar and goes with it. Zoomed in about the right edge, the newest bar stays on screen with each bar the clock reveals.
+  await page.mouse.move(plot.x + plot.width - 5, plot.y + plot.height / 3);
+  for (let tick = 0; tick < 40; tick += 1) await page.mouse.wheel(0, -400);
+  await expect.poll(async () => (await readCandles(page)).bars, { message: "zoomed in to a few bars", timeout: 10_000 }).toBeLessThan(6);
+  for (let bar = 1; bar <= 3; bar += 1) {
+    await stepBar(page);
+    await page.waitForTimeout(500);
+    expect((await readCandles(page)).right, `bar ${bar}: the newest candle is still in view at the right edge`).toBeGreaterThan(0.8);
   }
 });

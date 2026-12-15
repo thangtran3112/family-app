@@ -472,10 +472,13 @@ export function followsNewest(follow: boolean, visible: LogicalRange | null, par
 /**
  * Where the right edge of a followed chart's view was put by the last update: the right edge of the range it waited at before the open (that
  * range is `firstDraw + 9` slots wide whatever the lookback, so with fewer pre-open bars than that its edge is not `newest + pad`), else `pad`
- * slots past the newest bar it had (`scrollToPosition(pad)`, and the first draw).
+ * slots past the newest bar it had (`scrollToPosition(pad)`, and the first draw). The library keeps at least two bars on screen, so the offset it
+ * holds is at most the slots in view minus two (`visible.to - visible.from - 1`): a view zoomed in to fewer than `pad + 2` bars is parked at that
+ * offset, and `pad` is not where it can be.
  */
-export function parkedEdge(waited: LogicalRange | null, lastIndex: number, rightPad: number): number {
-  return waited === null ? lastIndex + rightPad : waited.to;
+export function parkedEdge(waited: LogicalRange | null, lastIndex: number, rightPad: number, visible: LogicalRange | null): number {
+  if (waited !== null) return waited.to;
+  return lastIndex + (visible === null ? rightPad : Math.min(rightPad, visible.to - visible.from - 1));
 }
 
 /**
