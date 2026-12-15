@@ -319,3 +319,22 @@ def test_a_thread_is_named_by_the_day_its_clock_starts_not_the_day_it_was_made(a
     assert first["thread"]["name"] == "Freestyle · Sep 28"
     second = _thread(client, gap_up)
     assert second["thread"]["name"] == "Freestyle · Sep 28 (2)", "two threads that start one day still read apart"
+
+
+def test_out_of_range_orders_ids_and_start_times_are_422_not_500(api) -> None:
+    client, _, gap_up = api
+    thread_id = _thread(client, gap_up)["thread"]["id"]
+    session_id = client.post(
+        f"{BASE}/threads/{thread_id}/lanes", json={"symbol": "FLAT"}, headers=auth_headers()
+    ).json()["id"]
+    for body in (
+        {"side": "buy", "orderType": "limit", "limitPrice": 1e30, "shares": 1},
+        {"side": "buy", "orderType": "limit", "limitPrice": 1.0, "shares": 10**400},
+        {"side": "buy", "orderType": "limit", "limitPrice": 1.0, "shares": 2**31},
+    ):
+        refused = client.post(f"{BASE}/sessions/{session_id}/orders", json=body, headers=auth_headers())
+        assert refused.status_code == 422, body
+    assert client.get(f"{BASE}/sessions/{10**30}", headers=auth_headers()).status_code == 422
+    setup = {**_setup(gap_up), "startAt": "3000-01-01T10:00:00-04:00"}
+    made = client.post(f"{BASE}/threads", json=_body(setup), headers=auth_headers())
+    assert made.status_code == 422 and "2100" in made.text

@@ -9,7 +9,7 @@ armed strategy). A tape row is `[time, price, size, tick]`, oldest first.
 """
 
 from datetime import date, datetime
-from typing import ClassVar, Literal
+from typing import Annotated, ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, field_serializer, model_validator
 
@@ -533,9 +533,9 @@ class OrderIn(BaseModel):
 
     side: OrderSide
     orderType: WorkingOrderType
-    shares: int | None = Field(default=None, ge=1)
-    limitPrice: float | None = None
-    stopPrice: float | None = None
+    shares: Annotated[int | None, Field(ge=1, le=2147483647)] = None
+    limitPrice: Annotated[float | None, Field(gt=0.0, le=1000000.0)] = None
+    stopPrice: Annotated[float | None, Field(gt=0.0, le=1000000.0)] = None
     timeInForce: TimeInForce = "gtc"
 
 
