@@ -27,6 +27,7 @@ import {
   drawnTagYs,
   crosshairPoint,
   followsNewest,
+  nextStrayed,
   parkedEdge,
   sourceTimeLabel,
   replayTickLabel,
@@ -49,6 +50,7 @@ import {
   type CrosshairPoint,
   type SeriesFed,
 } from "@/lib/chart-data";
+import { Button } from "@/components/ui/Button";
 import { dayBoundaries, type DayBoundaries } from "@/lib/chart-day-boundaries";
 import { DaySeparatorPrimitive } from "./DaySeparatorPrimitive";
 import styles from "./MarketChart.module.css";
@@ -149,6 +151,8 @@ export type MarketChartProps = {
 /** Bars shown on the first draw of a followed chart, and the room right of the newest bar: a marker label is centred on its bar and clipped at the price axis, so it needs about half a label of room. */
 const FOLLOW_VISIBLE_BARS = 90;
 const FOLLOW_RIGHT_PAD = 10;
+/** The "Latest" button's distance from the price axis and the time axis. */
+const LATEST_GAP_PX = 8;
 /** Bars beyond each edge of the view whose runs stay shown, so a scroll finds them drawn. */
 const CULL_MARGIN_BARS = 100;
 /** The first data of a series longer than this is fed in slices (below), not in the one task that mounts the chart. A short chart is fed at once, as before. */
@@ -380,6 +384,13 @@ export function MarketChart({
   // The range the view waited at before the open, while it did (`parkedEdge`).
   const waited = useRef<{ from: number; to: number } | null>(null);
   const rightOffset = useRef<number | null>(null);
+  // The view has been farther from the newest bar than a hand returns to by feel (`nextStrayed`): coming back into the resume window then resumes the follow (F3).
+  const strayed = useRef(false);
+  const canvasWrap = useRef<HTMLDivElement>(null);
+  // Where the "Latest" button sits (px from the plot's right and bottom edges, clear of the axes), or null while the view follows the newest bar.
+  const [latest, setLatest] = useState<{ right: number; bottom: number } | null>(null);
+  // Read where the view is: strayed or not, and whether the button shows. Set by the data effect's chart creation below, which has the chart.
+  const reportView = useRef<() => void>(() => {});
   const tickFormat = useRef<TickFormat | null>(null);
   const priceTickFormat = useRef<((prices: readonly number[]) => string[]) | null>(null);
   const paneSignature = useRef("");
@@ -473,13 +484,16 @@ export function MarketChart({
         });
       };
       const cullSoon = () => cullRuns.current();
+      const reportSoon = () => reportView.current();
       scale.subscribeVisibleLogicalRangeChange(relabelSoon);
       scale.subscribeVisibleLogicalRangeChange(cullSoon);
+      scale.subscribeVisibleLogicalRangeChange(reportSoon);
       scale.subscribeSizeChange(relabelSoon);
       detachRelabel = () => {
         cancelAnimationFrame(relabel);
         scale.unsubscribeVisibleLogicalRangeChange(relabelSoon);
         scale.unsubscribeVisibleLogicalRangeChange(cullSoon);
+        scale.unsubscribeVisibleLogicalRangeChange(reportSoon);
         scale.unsubscribeSizeChange(relabelSoon);
       };
       resizeWatch = new ResizeObserver(() => {
@@ -552,6 +566,8 @@ export function MarketChart({
       markerMap.clear();
       stacked.current = "";
       cullRuns.current = () => {};
+      reportView.current = () => {};
+      strayed.current = false;
       fitKey.current = null;
       lastIndex.current = -1;
       waited.current = null;
@@ -956,15 +972,31 @@ export function MarketChart({
         fitKey.current = key;
       } else if (keepRange) {
         currentChart.timeScale().setVisibleLogicalRange(keepRange);
-      } else if (followsNewest(follow, visible, parkedEdge(waited.current, lastIndex.current, FOLLOW_RIGHT_PAD, visible), waiting, currentChart.timeScale().width())) {
+      } else if (followsNewest(follow, visible, parkedEdge(waited.current, lastIndex.current, FOLLOW_RIGHT_PAD, visible), waiting, currentChart.timeScale().width(), { strayed: strayed.current, lastIndex: lastIndex.current, rightPad: FOLLOW_RIGHT_PAD })) {
         // The view keeps its zoom and the newest bar goes back to its place at once, as a load puts it. `scrollToRealTime` is a 400 ms animation on the
         // library's own frame clock; under a held clock (every e2e page runs on a fixed one) it stopped part-way, with the right offset at 66 to 79 slots
         // instead of 10, and the newest bars sat bunched to the left of a blank plot with the ticks behind them (D-195). Still before the open the
         // view stays where it waits.
         currentChart.timeScale().scrollToPosition(FOLLOW_RIGHT_PAD, false);
+        strayed.current = false;
       }
       lastIndex.current = count - 1;
       waited.current = follow ? waiting : null;
+      // Where the view is, for the "Latest" button; the library tells us when the view moves, not when only the newest bar does.
+      reportView.current = () => {
+        const range = currentChart.timeScale().getVisibleLogicalRange();
+        const newest = lastIndex.current;
+        if (!follow || newest < 0 || range === null) return setLatest(null);
+        const waiting = waited.current !== null;
+        const edge = parkedEdge(null, newest, FOLLOW_RIGHT_PAD, range);
+        const width = currentChart.timeScale().width();
+        strayed.current = nextStrayed(strayed.current, range, newest, FOLLOW_RIGHT_PAD, edge, width, waiting);
+        if (waiting || followsNewest(true, range, edge, null, width)) return setLatest(null);
+        const right = currentChart.priceScale("right").width() + LATEST_GAP_PX;
+        const bottom = currentChart.timeScale().height() + LATEST_GAP_PX;
+        setLatest((was) => (was !== null && was.right === right && was.bottom === bottom ? was : { right, bottom }));
+      };
+      reportView.current();
 
       // The older runs that lie outside the view are hidden, so a new bar rebuilds the drawing items of the runs in view and not of all 6,000 bars (D-217).
       cullRuns.current = () => cullTo(currentChart.timeScale().getVisibleLogicalRange());
@@ -1034,6 +1066,15 @@ export function MarketChart({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focus?.at, ready]);
 
+  // One click puts the newest bar back at the follow place; the next bar then goes with it.
+  const goLatest = () => {
+    // The button goes with this click: a keyboard user's focus would fall to the page, so it moves to the plot first.
+    canvasWrap.current?.focus({ preventScroll: true });
+    chart.current?.timeScale().scrollToPosition(FOLLOW_RIGHT_PAD, false);
+    strayed.current = false;
+    setLatest(null);
+  };
+
   const lastBar = bars.at(-1);
   const stamp = formatChartAsOf(asOf);
   const bare = chrome === "bare";
@@ -1051,11 +1092,14 @@ export function MarketChart({
         {overlays.map((overlay) => <span key={overlay.id}><i style={{ backgroundColor: overlay.color }} />{overlay.label}</span>)}
         {panes.map((pane) => <span key={pane.id}><strong>{pane.label}</strong> · {pane.series.map(({ label }) => label).join(" · ")}</span>)}
       </div>}
-      <div className={styles.canvasWrap} style={height === "fill" ? { flex: "1 1 0", minHeight: 0 } : { height }}>
+      <div ref={canvasWrap} tabIndex={-1} className={styles.canvasWrap} style={height === "fill" ? { flex: "1 1 0", minHeight: 0 } : { height }}>
         <div ref={container} className={styles.canvas} aria-hidden="true" />
         {paneLegends?.map((node, index) => paneTops[index] === undefined ? null : (
           <div key={panes[index]?.id ?? index} className={styles.paneLegend} style={{ top: paneTops[index] + 4 }}>{node}</div>
         ))}
+        {latest !== null && (
+          <Button size="sm" className={styles.latest} style={{ right: latest.right, bottom: latest.bottom }} onClick={goLatest}>Latest</Button>
+        )}
         {bars.length === 0 && <p className={styles.empty} role="status">No closed bars available for this symbol and timeframe.</p>}
         {levelTips && tip && <div className={styles.levelTip} role="tooltip" style={{ left: tip.x + 12, top: Math.max(0, tip.y - 32) }}>{tip.text}</div>}
         {renderPick && pick && (
