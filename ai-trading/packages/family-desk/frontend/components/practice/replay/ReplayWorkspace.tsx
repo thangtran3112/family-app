@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useDrawings } from "@/components/charts/drawings/useDrawings";
 import { PracticeTabs } from "@/components/practice/hub/PracticeTabs";
 import { ThreadStrip } from "@/components/practice/thread/ThreadStrip";
 import { useDeskUi } from "@/components/shell/desktop/DeskContext";
@@ -22,6 +23,7 @@ import { screenHref, threadPageHref } from "@/lib/replay/practiceTabs";
 import { openRailTab } from "@/lib/desk/rail";
 import { useShellBand } from "@/lib/desk/useViewportBand";
 import { buildChartSeries } from "@/lib/desk/workspace";
+import { drawingsKey } from "@/lib/drawings";
 import { readChartPrefs, togglePref, writeChartPrefs, type ChartPrefs, type PrefId } from "@/lib/replay/chartPrefs";
 import { entrySince, levelRows, markRows, openSide } from "@/lib/replay/marks";
 import { practicePnl } from "@/lib/replay/planView";
@@ -37,6 +39,7 @@ import { serverSeries } from "@/lib/replay/serverIndicators";
 import { chartBars, viewClock, type ReplayView } from "@/lib/replay/feedState";
 import { ChartSettings, FullScreenButton } from "./ChartSettings";
 import { ChartToolbar } from "./ChartToolbar";
+import { DrawingControls } from "./DrawingControls";
 import { LevelsList } from "./LevelsList";
 import { MarksList } from "./MarksList";
 import { PracticeControls, type Composer } from "./PracticeControls";
@@ -99,6 +102,8 @@ function ReplayLoaded({ api, session, view }: { api: ReplaySessionApi; session: 
   // The chart's own view settings (design-replay-chart §b): one object for this browser, read once (the desktop shell mounts on the client only).
   const [prefs, setPrefs] = useState<ChartPrefs>(() => readChartPrefs(window.localStorage));
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // Her own lines on this lane's chart: kept in this browser by lane and name, drawn only by the chart, never sent anywhere.
+  const drawings = useDrawings(drawingsKey(session.id, spec.symbol));
   const updatePrefs = (next: ChartPrefs) => {
     setPrefs(next);
     writeChartPrefs(window.localStorage, next);
@@ -315,7 +320,7 @@ function ReplayLoaded({ api, session, view }: { api: ReplaySessionApi; session: 
         </p>
       )}
       <div className={styles.chartSlot} data-testid="chart-slot">
-        <ReplayChart symbol={spec.symbol} view={view} bars={bars} series={series} focus={focus} dimmed={Boolean(api.error) || api.stale} order={chartOrder} prefs={prefs} onTogglePref={(id: PrefId) => updatePrefs(togglePref(prefs, id))} />
+        <ReplayChart symbol={spec.symbol} view={view} bars={bars} series={series} focus={focus} dimmed={Boolean(api.error) || api.stale} order={chartOrder} prefs={prefs} drawings={drawings} onTogglePref={(id: PrefId) => updatePrefs(togglePref(prefs, id))} />
       </div>
       <ChartToolbar
         symbol={spec.symbol}
@@ -324,6 +329,7 @@ function ReplayLoaded({ api, session, view }: { api: ReplaySessionApi; session: 
         quick={quick}
         view={
           <>
+            <DrawingControls drawings={drawings} />
             <ChartSettings open={settingsOpen} onOpenChange={setSettingsOpen} prefs={prefs} onChange={updatePrefs} />
             <FullScreenButton full={full} onToggle={() => setFull((on) => !on)} />
           </>

@@ -2,6 +2,8 @@
 
 import { useMemo, useState } from "react";
 import { MarketChart } from "@/components/charts/MarketChart";
+import { DrawingLayer, type DrawingHost } from "@/components/charts/drawings/DrawingLayer";
+import type { Drawings } from "@/components/charts/drawings/useDrawings";
 import { ChartLegend } from "@/components/workspace/ChartLegend";
 import type { ChartMarkerInput, CrosshairPoint } from "@/lib/chart-data";
 import { legendModel, type ChartSeries, type IndicatorId } from "@/lib/desk/workspace";
@@ -30,6 +32,8 @@ export type ReplayChartProps = {
   dimmed?: boolean;
   /** What she chose to see (design-replay-chart §b): the series type, the lines and the levels. */
   prefs: ChartPrefs;
+  /** Her own lines on this lane's chart (the Draw toggle in the chart toolbar). They are sketches kept in this browser, never marks or orders. */
+  drawings: Drawings;
   /** A click on an overlay in the legend hides or shows it. */
   onTogglePref: (id: PrefId) => void;
   /** Click-to-order: the ticket's quantity and time in force, and the way an order goes in. Absent while she cannot order (the thread is closed, or the name is behind the thread clock). */
@@ -47,8 +51,9 @@ export function ReplayChart(props: ReplayChartProps) {
   return <IntradayChart {...props} />;
 }
 
-function IntradayChart({ symbol, view, bars, series, focus, dimmed, prefs, onTogglePref, order }: ReplayChartProps) {
+function IntradayChart({ symbol, view, bars, series, focus, dimmed, prefs, drawings, onTogglePref, order }: ReplayChartProps) {
   const [crosshair, setCrosshair] = useState<CrosshairPoint | null>(null);
+  const [host, setHost] = useState<DrawingHost | null>(null);
   // Only the replayed signals are marked: her entries and exits are not drawn on the chart. Their labels that would print over each other lose their text; the shapes stay (D-099).
   const markers = useMemo(() => {
     const placed = signalMarkers(view.signals, bars);
@@ -88,6 +93,7 @@ function IntradayChart({ symbol, view, bars, series, focus, dimmed, prefs, onTog
         volume={series.volume && prefs.on.volume}
         sessionShading={bars.some((bar) => bar.ext)}
         onCrosshair={setCrosshair}
+        onSeriesReady={setHost}
         chrome="bare"
         height="fill"
         follow
@@ -96,6 +102,7 @@ function IntradayChart({ symbol, view, bars, series, focus, dimmed, prefs, onTog
         focus={focus}
         dimmed={dimmed}
       />
+      <DrawingLayer host={host} bars={bars} drawings={drawings} />
     </div>
   );
 }
