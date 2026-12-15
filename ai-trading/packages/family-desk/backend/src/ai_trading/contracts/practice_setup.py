@@ -32,6 +32,10 @@ _TEXT: dict[str, str] = {rule.id: rule.description for rule in PRACTICE_SETUP_RU
 
 # 2016-01-04 00:00 ET. January is EST (UTC-5), so the first ET day starts at 05:00 UTC.
 _START_AT_FLOOR = datetime(2016, 1, 4, 5, 0, 0, tzinfo=UTC)
+# A server-only bound (the TS contract has the floor only): the year as written, past which no data exists and pandas
+# overflows. Not a PRACTICE_SETUP_RULES entry, which must match the Zod rules one for one.
+_START_AT_CEILING_YEAR = 2100
+_START_AT_CEILING_TEXT = "startAt must be on or before 2100-12-31"
 
 
 class PracticeSetupV2(_GeneratedPracticeSetupV2):
@@ -45,4 +49,6 @@ class PracticeSetupV2(_GeneratedPracticeSetupV2):
             raise ValueError(_TEXT["start-at-real"]) from None
         if start < _START_AT_FLOOR:
             raise ValueError(_TEXT["start-at-floor"])
+        if start.year > _START_AT_CEILING_YEAR:  # a later year is no trading day, and the time maths would overflow
+            raise ValueError(_START_AT_CEILING_TEXT)
         return self
