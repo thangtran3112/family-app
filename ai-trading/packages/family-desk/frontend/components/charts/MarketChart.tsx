@@ -890,7 +890,7 @@ export function MarketChart({
         fitKey.current = key;
       } else if (keepRange) {
         currentChart.timeScale().setVisibleLogicalRange(keepRange);
-      } else if (followsNewest(follow, visible, lastIndex.current, waiting)) {
+      } else if (followsNewest(follow, visible, lastIndex.current, waiting, FOLLOW_RIGHT_PAD)) {
         // The view keeps its zoom and the newest bar goes back to its place at once, as a load puts it. `scrollToRealTime` is a 400 ms animation on the
         // library's own frame clock; under a held clock (every e2e page runs on a fixed one) it stopped part-way, with the right offset at 66 to 79 slots
         // instead of 10, and the newest bars sat bunched to the left of a blank plot with the ticks behind them (D-195). Still before the open the

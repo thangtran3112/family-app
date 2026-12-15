@@ -458,13 +458,16 @@ export function pinnedRange(count: number, anchor: number, span: number, lookbac
 }
 
 /**
- * Does an update move a followed chart to its newest bar? Not before the open (`waiting`, D-186), and not once she has scrolled back: the view
- * is hers when its right edge is more than a bar and a half behind the newest bar the chart had (`visible` is the view before the update).
- * Otherwise it is parked at the newest bar and goes with it, from the first session bar on, whatever the data came from (the clock's Play,
- * a Pause in another window, the clock route: D-195).
+ * Does an update move a followed chart to its newest bar? Not before the open (`waiting`, D-186), and not once she has moved the view: it is
+ * parked at the newest bar only while its right edge is where the follow put it, `rightPad` slots past the newest bar the chart had (within a bar
+ * and a half; `visible` is the view before the update). A drag, a wheel or a pinch moves that edge, and the view is hers from then on: the next
+ * bar must not undo her zoom or her scroll, whether she went back to read the past or zoomed about the cursor to look at one stretch (the old
+ * test, "no more than a bar and a half behind", also held for every zoom and every scroll toward the blank, so each new bar snapped them back).
+ * Parked, it goes with the newest bar from the first session bar on, whatever the data came from (the clock's Play, a Pause in another window,
+ * the clock route: D-195).
  */
-export function followsNewest(follow: boolean, visible: LogicalRange | null, lastIndex: number, waiting: LogicalRange | null): boolean {
-  return follow && waiting === null && (visible === null || visible.to >= lastIndex - 1.5);
+export function followsNewest(follow: boolean, visible: LogicalRange | null, lastIndex: number, waiting: LogicalRange | null, rightPad: number): boolean {
+  return follow && waiting === null && (visible === null || Math.abs(visible.to - (lastIndex + rightPad)) <= 1.5);
 }
 
 /**

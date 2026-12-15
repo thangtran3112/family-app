@@ -272,15 +272,19 @@ test("an update moves a followed chart to its newest bar from the first session 
   // 6000 lookback bars, the session opens at index 6000; the view is 100 slots wide with the newest bar 10 from its right edge.
   const open = pinnedRange(6000, 6000, 99, 90);
   assert.deepEqual(open, { from: 5910, to: 6009 }, "before the open the view waits, with 90 lookback bars in view and the open 9 slots from its right edge (D-220)");
-  assert.equal(followsNewest(true, { from: 5998, to: 6097 }, 5999, open), false, "no session bar yet: it keeps waiting");
+  assert.equal(followsNewest(true, { from: 5910, to: 6009 }, 5999, open, 10), false, "no session bar yet: it keeps waiting");
   // The first session bar arrives (the clock moved: Step, Play, a Pause in another window, the clock route): `waiting` is gone and the
   // view was parked on the old newest bar, so it follows. Nothing of this depends on where the data came from.
-  assert.equal(followsNewest(true, { from: 5998, to: 6097 }, 5999, pinnedRange(6001, 6000, 99, 90)), true, "the first session bar");
-  assert.equal(followsNewest(true, { from: 5911, to: 6010 }, 6003, pinnedRange(6005, 6000, 99, 90)), true, "four bars on: the newest bar and its pad are in view, so it follows");
-  assert.equal(followsNewest(true, null, 6003, null), true, "no view yet");
-  assert.equal(followsNewest(true, { from: 5905, to: 6001.5 }, 6003, null), true, "a bar and a half behind still counts as parked");
-  assert.equal(followsNewest(true, { from: 5800, to: 5899 }, 6003, null), false, "she scrolled back to read the past: the view is hers");
-  assert.equal(followsNewest(false, { from: 5911, to: 6010 }, 6003, null), false, "a chart that does not follow stays where it is");
+  assert.equal(followsNewest(true, { from: 5910, to: 6009 }, 5999, pinnedRange(6001, 6000, 99, 90), 10), true, "the first session bar");
+  assert.equal(followsNewest(true, { from: 5914, to: 6013 }, 6003, pinnedRange(6005, 6000, 99, 90), 10), true, "four bars on: the newest bar and its pad are in view, so it follows");
+  assert.equal(followsNewest(true, null, 6003, null, 10), true, "no view yet");
+  assert.equal(followsNewest(true, { from: 5914, to: 6011.5 }, 6003, null, 10), true, "a bar and a half off its place still counts as parked");
+  assert.equal(followsNewest(true, { from: 5800, to: 5899 }, 6003, null, 10), false, "she scrolled back to read the past: the view is hers");
+  // The old test (right edge no more than a bar and a half behind the newest bar) held for all of these, so each new bar undid them.
+  assert.equal(followsNewest(true, { from: 5930, to: 6008 }, 6003, null, 10), false, "she zoomed in about the cursor: the right edge moved, the view is hers");
+  assert.equal(followsNewest(true, { from: 5880, to: 6040 }, 6003, null, 10), false, "she zoomed out about the cursor");
+  assert.equal(followsNewest(true, { from: 5930, to: 6023 }, 6003, null, 10), false, "she scrolled toward the blank space");
+  assert.equal(followsNewest(false, { from: 5914, to: 6013 }, 6003, null, 10), false, "a chart that does not follow stays where it is");
 });
 
 test("a value line is one run per stretch of values: a gap of no value is never joined across (D-231)", () => {
