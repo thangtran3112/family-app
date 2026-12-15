@@ -5,7 +5,7 @@ import { DeskApiError, READ_TIMEOUT_MS } from "../api/client.ts";
 import { backoffMs } from "../desk/backoff.ts";
 import { advanceReplay, cancelOrder, loadReplayFeed, loadReplaySession, placeMark, placeOrder, undoMark, type AdvanceTarget, type OrderBody, type TapeParams } from "../desk/replay.ts";
 import { PRACTICE_COPY, practiceText } from "../desk/freshness.ts";
-import { applyAdvance, ordersClosedSince, syncTarget, viewFromFeed, type ReplayView } from "./feedState.ts";
+import { applyAdvance, filledAt, ordersClosedSince, syncTarget, viewAfterReread, viewFromFeed, type ReplayView } from "./feedState.ts";
 import { markForAction, noteMark, stopMark, type MarkBuild, type MarkDraft } from "./markInput.ts";
 import type { EntryOrExit } from "./keys.ts";
 import { canUndoLast, lastMark } from "./marks.ts";
@@ -16,7 +16,6 @@ import { problemMessage } from "./setup.ts";
 import { filterById, tapeQuery, type SizeFilterId } from "./tape.ts";
 import { notUpdating } from "./stale.ts";
 import { POLL_MS } from "./useThreadClock.ts";
-import { ms } from "./time.ts";
 
 // The Replay workspace's data hook for one LANE of a freestyle thread (ADR-0025): a lane is a chart of the thread's time. The clock lives on the
 // server and is moved only at the thread (Play, Pause, speed, Jump, Next open on the Summary), never here: this hook has no transport. It loads the
@@ -102,6 +101,8 @@ export function useReplaySession(id: number | null): ReplaySessionApi {
   const filterRef = useRef(filterId);
   const intervalRef = useRef(interval);
   const pending = useRef(0);
+  // A book read (after a fill or a cancel) that failed: the next advance reads it again, whatever its orders say.
+  const bookStale = useRef(false);
   const [queue] = useState(createRequestQueue);
   const toastId = useRef(0);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -201,14 +202,15 @@ export function useReplaySession(id: number | null): ReplaySessionApi {
     [queue],
   );
 
-  /** After the tape filled an order: the journal, the thread's balance and the marks are read again. */
-  const refreshBook = useCallback(async () => {
-    if (id === null) return;
+  /** After the tape filled or cancelled an order: the journal, the thread's balance and the marks are read again. Resolves false when the read failed. */
+  const refreshBook = useCallback(async (): Promise<boolean> => {
+    if (id === null) return false;
     try {
       const fresh = await loadReplaySession(id);
       if (alive.current) setSession((current) => (current ? { ...current, journal: fresh.journal, thread: fresh.thread ?? current.thread, marks: fresh.marks, orders: fresh.orders } : current));
+      return true;
     } catch {
-      // The next advance carries the orders again; a failed read here is not worth a message.
+      return false;
     }
   }, [id]);
 
@@ -221,7 +223,8 @@ export function useReplaySession(id: number | null): ReplaySessionApi {
         const delta = await advanceReplay(id, target, tape(), quiet ? { signal: AbortSignal.timeout(READ_TIMEOUT_MS) } : undefined);
         if (!alive.current) return false;
         // The server fills a resting order when the thread's clock crosses its price, inside this same answer, and says so only in its orders. Compared
-        // with the held list, an order that left "working" is a fill (or a cancel): the book is read again, and a fill is said.
+        // with the held list, an order that left "working" is a fill (or a cancel): it is said once, here, and the book is read again. The held orders are
+        // committed either way, so a read that fails sets `bookStale` and the next advance reads again.
         const closed = ordersClosedSince(sessionRef.current?.orders ?? [], delta.orders);
         setView((current) => (current ? applyAdvance(current, delta) : current));
         lastAnswer.current = performance.now();
@@ -229,10 +232,11 @@ export function useReplaySession(id: number | null): ReplaySessionApi {
         setError(null);
         if (delta.orders.length > 0) setSession((current) => (current ? { ...current, orders: delta.orders } : current));
         if (closed.length > 0) {
-          const prices = closed.flatMap((order) => (order.status === "filled" && order.fill_price !== null ? [order.fill_price.toFixed(2)] : []));
-          if (prices.length > 0) say("info", practiceText("orderFilled", { price: prices.join(" · ") }));
-          await refreshBook(); // the entry marks, the journal and the thread's balance that the fill moved
+          const prices = filledAt(closed);
+          if (prices !== "") say("info", practiceText("orderFilled", { price: prices }));
+          bookStale.current = true;
         }
+        if (bookStale.current) bookStale.current = !(await refreshBook());
         return true;
       } catch (failure) {
         if (!alive.current) return false;
@@ -412,11 +416,9 @@ export function useReplaySession(id: number | null): ReplaySessionApi {
           lastAnswer.current = performance.now();
           setStalled(false);
           setError(null);
-          const fresh = viewFromFeed(feed, nextInterval);
-          // A feed reads the thread at T but leaves this lane's playhead where it was, so its `behindClock` is true on every running clock. That is not
-          // a fact about the lane: the view holds `behindClock` false until the sync queued in this same task answers. Never let a re-read move the playhead back.
-          setView((current) => (current && ms(current.revealedThrough) > ms(fresh.revealedThrough) ? current : { ...fresh, behindClock: false }));
-          await advance(syncTarget(fresh), true);
+          // The feed's `behindClock` is not a fact about this lane: the view holds it false until the sync queued in this same task answers (`viewAfterReread`).
+          setView((current) => viewAfterReread(current, feed, nextInterval));
+          await advance(syncTarget({ revealedThrough: feed.revealed_through }), true);
         } catch {
           if (alive.current) setError(PRACTICE_COPY.advanceError);
         }

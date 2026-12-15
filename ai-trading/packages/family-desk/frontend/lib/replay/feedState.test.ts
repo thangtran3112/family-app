@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { applyAdvance, chartBars, isQuietTape, mergeBars, ordersClosedSince, paceOf, syncTarget, TAPE_CAP, viewClock, viewFromFeed } from "./feedState.ts";
+import { applyAdvance, chartBars, filledAt, isQuietTape, mergeBars, ordersClosedSince, paceOf, syncTarget, TAPE_CAP, viewAfterReread, viewClock, viewFromFeed } from "./feedState.ts";
 import { delta, feed, overnightDelta, overnightFeed } from "./fixtures.ts";
 import { OrderSchema, ReplayDeltaSchema, ReplayFeedSchema } from "./schemas.ts";
 
@@ -261,4 +261,40 @@ test("an order that left working since the held list is a fill or a cancel, comp
   assert.deepEqual(ordersClosedSince(held, incoming).map((item) => [item.id, item.status]), [[1, "filled"], [4, "cancelled"]]);
   assert.deepEqual(ordersClosedSince(held, [order({ id: 2 })]), [], "a working order that stays working is no change");
   assert.deepEqual(ordersClosedSince([], []), []);
+});
+
+test("a sync keeps a print that shares its millisecond with the last held print, and drops only the print it already holds (M1)", () => {
+  const row = (time: string, price: number, size: number) => [`2026-04-07T14:07:12.${time}Z`, price, size, 1] as const;
+  // Print A (000400 us) is held. Date.parse cannot tell A from B (000800 us): both are in millisecond 12.000.
+  const held = viewFromFeed(ReplayFeedSchema.parse({ ...feed, revealed_through: "2026-04-07T14:07:12.000400Z", prints: { ...feed.prints, rows: [row("000400", 188.2, 100)], count: 1, volume: 100, shown: 1, pace: null } }), "5m");
+  // A sync after a feed re-sends A and carries B: only B is new.
+  const overlap = applyAdvance(held, ReplayDeltaSchema.parse({ ...delta, revealed_through: "2026-04-07T14:07:12.000900Z", prints: { feed: "sip", rows: [row("000400", 188.2, 100), row("000800", 188.3, 200)], count: 2, volume: 300, shown: 2, big_print_usd: 200000, pace: null } }));
+  assert.deepEqual(overlap.tape.map((item) => item.t), ["2026-04-07T14:07:12.000400Z", "2026-04-07T14:07:12.000800Z"]);
+  assert.deepEqual([overlap.tapeMeta?.count, overlap.tapeMeta?.volume], [1, 200], "A is clipped out of the count and volume once");
+  // A plain poll with no overlap: B shares A's millisecond and is a new print.
+  const plain = applyAdvance(held, ReplayDeltaSchema.parse({ ...delta, revealed_through: "2026-04-07T14:07:12.000900Z", prints: { feed: "sip", rows: [row("000800", 188.3, 200)], count: 1, volume: 200, shown: 1, big_print_usd: 200000, pace: null } }));
+  assert.deepEqual(plain.tape.map((item) => item.t.slice(11)), ["14:07:12.000400Z", "14:07:12.000800Z"], "a print in the held millisecond that is not held yet is kept");
+  assert.deepEqual([plain.tapeMeta?.count, plain.tapeMeta?.volume], [1, 200]);
+});
+
+test("the fill toast names the prices of the orders that filled, and nothing for the rest (F1)", () => {
+  const order = (overrides: Record<string, unknown>) =>
+    OrderSchema.parse({ id: 1, side: "sell", type: "limit", shares: 100, limit_price: 52, stop_price: null, status: "filled", placed_at: "2026-04-07T14:00:00Z", triggered_at: null, closed_at: null, fill_price: 52, mark_id: null, reason: null, ...overrides });
+  assert.equal(filledAt([order({ id: 1, fill_price: 52 }), order({ id: 2, fill_price: 51.5 })]), "52.00 · 51.50");
+  assert.equal(filledAt([order({ id: 3, status: "cancelled", fill_price: null, reason: "Day order lapsed" })]), "", "a cancel says no price");
+  assert.equal(filledAt([order({ id: 4, fill_price: null })]), "", "a fill with no price has nothing to name");
+  assert.equal(filledAt([]), "");
+});
+
+test("a re-read commits the feed at T with behindClock false: the feed's flag is about the playhead, and the sync queued after it answers (F5)", () => {
+  const behindFeed = ReplayFeedSchema.parse({ ...feed, behind_clock: true, day_clock: "2026-04-07T14:30:00Z" });
+  const fresh = viewAfterReread(null, behindFeed, "15m");
+  assert.deepEqual([fresh.behindClock, fresh.revealedThrough], [false, feed.revealed_through]);
+  const ahead = viewFromFeed(ReplayFeedSchema.parse({ ...feed, revealed_through: "2026-04-07T14:20:00Z" }), "5m");
+  assert.equal(viewAfterReread(ahead, behindFeed, "15m"), ahead, "a re-read never moves the playhead back: the view it has stays");
+  // The sync answers next: its own flag is what the view then holds, true or false.
+  const stillBehind = applyAdvance(fresh, ReplayDeltaSchema.parse({ ...delta, revealed_through: "2026-04-07T14:30:00Z", day_clock: "2026-04-07T14:30:00Z", behind_clock: true }));
+  assert.equal(stillBehind.behindClock, true);
+  const caught = applyAdvance(fresh, ReplayDeltaSchema.parse({ ...delta, revealed_through: "2026-04-07T14:30:00Z", day_clock: "2026-04-07T14:30:00Z", behind_clock: false }));
+  assert.equal(caught.behindClock, false);
 });

@@ -193,19 +193,54 @@ export function ordersClosedSince(held: readonly PracticeOrder[], incoming: read
   return incoming.filter((order) => order.status !== "working" && heldStatus.get(order.id) !== order.status);
 }
 
+/** The fill toast's prices: the fill prices of the orders that filled, joined; "" when none did (a cancel says no price). */
+export const filledAt = (orders: readonly PracticeOrder[]): string =>
+  orders.flatMap((order) => (order.status === "filled" && order.fill_price !== null ? [order.fill_price.toFixed(2)] : [])).join(" · ");
+
+/**
+ * The view a re-read commits. A feed reads the thread at T but leaves this lane's playhead where it was, so its `behindClock` says nothing about the
+ * lane: the view holds `behindClock` false until the sync queued after the re-read answers. A re-read never moves the playhead back: a view that is
+ * already ahead of the feed stays as it is.
+ */
+export function viewAfterReread(current: ReplayView | null, feed: ReplayFeed, interval: ReplayInterval): ReplayView {
+  const fresh = viewFromFeed(feed, interval);
+  return current && ms(current.revealedThrough) > ms(fresh.revealedThrough) ? current : { ...fresh, behindClock: false };
+}
+
+/** A print's identity in the tape: the same time, price and size is the same print. */
+const printKey = (row: TapeRow): string => `${row.t}|${row.price}|${row.size}`;
+
+/**
+ * The prints of the newest held millisecond, by key. `Date.parse` keeps milliseconds only and the tape keeps microseconds, so two prints can share
+ * one millisecond: the key says which of them the view already holds.
+ */
+function heldAtNewest(tape: readonly TapeRow[]): { at: number; keys: Set<string> } {
+  const keys = new Set<string>();
+  const last = tape.at(-1);
+  if (!last) return { at: Number.NEGATIVE_INFINITY, keys };
+  const at = ms(last.t);
+  for (let index = tape.length - 1; index >= 0 && ms(tape[index]!.t) === at; index--) keys.add(printKey(tape[index]!));
+  return { at, keys };
+}
+
 /** Folds one `advance` answer into the view. The playhead only moves forward, even if an answer arrives late. */
 export function applyAdvance(view: ReplayView, delta: ReplayDelta): ReplayView {
   const previous = ms(view.revealedThrough);
   const next = ms(delta.revealed_through);
   if (next < previous) return view;
   // A sync after a feed or a re-read starts at the lane's stored playhead, which can be older than the feed's T: the answer then carries prints the
-  // view already holds. Rows ascend, so only the prints after the newest one held are new; the count, volume and shown are clipped the same way.
+  // view already holds. A print older than the newest held one, to the millisecond, is repeated. A print in that same millisecond is repeated only
+  // when it is the same print (time, price and size): a later microsecond in the same millisecond is new. The count, volume and shown are clipped
+  // by the repeated prints.
   // ponytail: a capped answer can carry repeated prints the cap left out, so the count runs high by those; server shown_from is the fix.
-  const held = view.tape.at(-1);
-  const heldMs = held ? ms(held.t) : Number.NEGATIVE_INFINITY;
-  const incoming = delta.prints.rows.map(toRow);
-  const repeated = incoming.filter((row) => ms(row.t) <= heldMs);
-  const rows = incoming.filter((row) => ms(row.t) > heldMs);
+  const newest = heldAtNewest(view.tape);
+  const repeated: TapeRow[] = [];
+  const rows: TapeRow[] = [];
+  for (const row of delta.prints.rows.map(toRow)) {
+    const at = ms(row.t);
+    if (at < newest.at || (at === newest.at && newest.keys.has(printKey(row)))) repeated.push(row);
+    else rows.push(row);
+  }
   const prints = {
     ...delta.prints,
     count: Math.max(0, delta.prints.count - repeated.length),

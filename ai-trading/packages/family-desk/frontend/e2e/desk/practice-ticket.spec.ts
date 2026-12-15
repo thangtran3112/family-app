@@ -259,4 +259,23 @@ test.describe("Practice order ticket", () => {
       await expect(practice.getByText(text)).toHaveCount(0);
     }
   });
+
+  // F3: a double click is one order. At 1180 the strip is the double-clicked control; at 1440 it is the ticket's own button.
+  test("a double click places one buy and closes the position once (no second order, no refusal)", async ({ page, context }) => {
+    const practice = await openTicket(page, context);
+    const strip = page.getByRole("group", { name: "Practice buttons" });
+    const wide = test.info().project.name === "desktop-1180";
+    const buy = (wide ? strip : practice).getByRole("button", { name: "Buy", exact: true });
+    const close = (wide ? strip : practice).getByRole("button", { name: "Close position" });
+    await practice.getByLabel("Quantity").fill("5");
+    await buy.dblclick();
+    await expect(buy).toBeEnabled();
+    await page.waitForTimeout(2500); // one more poll: a second buy would have landed by now
+    await expect(practice.getByText(/Long · 5 shares/)).toBeVisible();
+    await close.dblclick();
+    await expect(practice.getByText("No open position")).toBeVisible();
+    await page.waitForTimeout(2500);
+    await expect(page.getByRole("alert").filter({ hasText: "Couldn't place that order" })).toHaveCount(0);
+    await expect(practice.getByText("No open position")).toBeVisible();
+  });
 });
