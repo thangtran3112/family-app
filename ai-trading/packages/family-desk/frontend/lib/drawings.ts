@@ -92,6 +92,19 @@ export function timeToLogical(keys: readonly number[], t: number): number | null
   return lo + (t - keys[lo]!) / (keys[lo + 1]! - keys[lo]!);
 }
 
+/**
+ * The x of a bar position. The chart places whole bars only (a fraction gives 0), so a position between two bars is interpolated between the two whole
+ * neighbours it sits between. Left of the first bar or right of the newest, the chart places the whole bars beyond the ends by its own bar step, so the
+ * same rule carries on there. `coordinateOf` is the chart's placement of a whole bar index (null while it cannot place one).
+ */
+export function barX(logical: number, coordinateOf: (index: number) => number | null): number | null {
+  const left = Math.floor(logical);
+  const from = coordinateOf(left);
+  const to = coordinateOf(left + 1);
+  if (from === null || to === null) return null;
+  return from + (to - from) * (logical - left);
+}
+
 /** The time of the bar nearest a bar position: a press lands on a bar; right of the newest bar it continues at the bar step. Null when the chart has no bars. */
 export function logicalToTime(keys: readonly number[], logical: number): number | null {
   const n = keys.length;

@@ -1,6 +1,6 @@
 import type { IPrimitivePaneRenderer, IPrimitivePaneView, ISeriesApi, ISeriesPrimitive, IChartApiBase, Logical, SeriesAttachedParameter, SeriesType, Time } from "lightweight-charts";
 import { chartPalette } from "@/lib/desk/chartPalette";
-import { timeToLogical, type Drawing, type Placed } from "@/lib/drawings";
+import { barX, timeToLogical, type Drawing, type Placed } from "@/lib/drawings";
 
 /** What the primitive draws, read when the chart paints: the drawings that are shown, the one being drawn, and the time of each bar (the chart's own clock is not asked). */
 export type DrawingFeed = {
@@ -57,7 +57,7 @@ export class DrawingPrimitive implements ISeriesPrimitive<Time> {
     const series = param.series as ISeriesApi<SeriesType, Time>;
     const corner = (anchor: { t: number; p: number }) => {
       const logical = timeToLogical(keys, anchor.t);
-      const x = logical === null ? null : scale.logicalToCoordinate(logical as Logical);
+      const x = logical === null ? null : barX(logical, (index) => scale.logicalToCoordinate(index as Logical) as number | null);
       const y = series.priceToCoordinate(anchor.p);
       return x === null || y === null ? null : { x: x as number, y: y as number };
     };

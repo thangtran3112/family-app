@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   MAX_DRAWINGS,
   addDrawing,
+  barX,
   drawingsKey,
   hitDrawing,
   logicalToTime,
@@ -157,4 +158,25 @@ test("a press that barely moves is a click, a drag past the slop is a drag", () 
   assert.equal(moved(at(10, 10), at(12, 12)), false);
   assert.equal(moved(at(10, 10), at(10, 16)), true);
   assert.equal(moved(at(10, 10), at(-20, 10)), true);
+});
+
+// The chart places whole bars only: a fractional index gives 0 (lightweight-charts' `indexToCoordinate`), so a bar position is placed between its two whole neighbours.
+const chartX = (index: number) => (Number.isInteger(index) ? 100 + index * 10 : 0);
+
+test("a time between two bars is placed between them, not at the chart's left edge", () => {
+  assert.equal(barX(timeToLogical(KEYS, 90)!, chartX), 115, "halfway between bars 1 and 2");
+  assert.equal(barX(timeToLogical(KEYS, 10_030)!, chartX), 135, "halfway between the bars either side of the overnight gap");
+  assert.equal(barX(2.25, chartX), 122.5);
+});
+
+test("a whole bar is placed where the chart places it, and a position the chart cannot place is null", () => {
+  assert.equal(barX(3, chartX), 130);
+  assert.equal(barX(3, () => null), null);
+});
+
+test("left of the first bar and right of the newest bar carry the bar step on, never 0", () => {
+  assert.equal(barX(timeToLogical(KEYS, -90)!, chartX), 85, "half a bar left of bar 0");
+  assert.equal(barX(timeToLogical(KEYS, -120)!, chartX), 80, "two bars left of bar 0");
+  assert.equal(barX(timeToLogical(KEYS, 10_060 + 30)!, chartX), 145, "half a bar right of the newest bar");
+  assert.equal(barX(timeToLogical(KEYS, 10_060 + 2 * 60)!, chartX), 160, "two bars right of the newest bar");
 });

@@ -1,7 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { stepBar } from "./clock-helpers";
 import { expect, openDesk, prepareDesk, test } from "./helpers";
-import { clockByApi, playByApi, replayRail } from "./hub-helpers";
+import { DAY, ET_OFFSET, clockByApi, jumpByApi, playByApi, replayRail } from "./hub-helpers";
 import { openTicket, startLane } from "./lane-helpers";
 
 // Her own lines on the replay chart: a Draw toggle, a tool strip (Trend line, Horizontal line, Rectangle, Erase, Clear all) and a Show drawings toggle. A drawing is
@@ -11,23 +11,30 @@ const drawing = (page: Page) => page.getByRole("button", { name: "Draw", exact: 
 const showDrawings = (page: Page) => page.getByRole("button", { name: "Show drawings" });
 const tool = (page: Page, name: string) => page.getByRole("radio", { name });
 const fullScreen = (page: Page) => page.getByRole("button", { name: "Full screen" });
-const plot = (page: Page) => page.locator("section[aria-label='TSLA 1m market chart'] canvas").first();
+const CHART = "section[aria-label^='TSLA '][aria-label$='market chart']"; // the chart of any interval: its section is named for it
+const plot = (page: Page) => page.locator(`${CHART} canvas`).first();
+const interval = (page: Page, name: "1m" | "5m" | "15m") => page.getByRole("group", { name: "Chart interval" }).getByRole("button", { name, exact: true });
 
-/** How many pixels of the chart's canvases are the drawings' grey (the muted colour; the grid is darker, candles and lines are coloured; an anti-aliased edge keeps the colour and loses alpha). It moves when a line is drawn or hidden. */
-const grey = (page: Page) => page.locator("section[aria-label='TSLA 1m market chart']").evaluate((section) => {
+/** The drawings' grey within `from` to `to` of each canvas's width (0 to 1 is all of it). */
+const greyBetween = (page: Page, from: number, to: number) => page.locator(CHART).evaluate((section, [from, to]) => {
   let count = 0;
   for (const canvas of section.querySelectorAll("canvas")) {
     const { width, height } = canvas;
     const data = canvas.getContext("2d")!.getImageData(0, 0, width, height).data;
-    for (let at = 0; at < data.length; at += 4) {
-      const [r, g, b, a] = [data[at]!, data[at + 1]!, data[at + 2]!, data[at + 3]!];
-      if (a > 60 && r >= 120 && r <= 190 && Math.abs(r - g) < 10 && Math.abs(g - b) < 10) count += 1;
+    for (let y = 0; y < height; y += 1) {
+      for (let x = Math.floor(width * from); x < width * to; x += 1) {
+        const at = (y * width + x) * 4;
+        const [r, g, b, a] = [data[at]!, data[at + 1]!, data[at + 2]!, data[at + 3]!];
+        if (a > 60 && r >= 120 && r <= 190 && Math.abs(r - g) < 10 && Math.abs(g - b) < 10) count += 1;
+      }
     }
   }
   return count;
-});
+}, [from, to] as const);
+/** How many pixels of the chart's canvases are the drawings' grey (the muted colour; the grid is darker, candles and lines are coloured; an anti-aliased edge keeps the colour and loses alpha). It moves when a line is drawn or hidden. */
+const grey = (page: Page) => greyBetween(page, 0, 1);
 /** A fingerprint of every pixel of the chart: it changes when the chart pans, zooms or paints something new. */
-const fingerprint = (page: Page) => page.locator("section[aria-label='TSLA 1m market chart']").evaluate((section) => {
+const fingerprint = (page: Page) => page.locator(CHART).evaluate((section) => {
   let hash = 0;
   for (const canvas of section.querySelectorAll("canvas")) {
     const data = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height).data;
@@ -46,12 +53,12 @@ const settle = async (page: Page) => {
   await page.waitForTimeout(250);
 };
 /** How much of the chart's grey the drawings are: the grey with them shown, less the grey with them hidden (the chart itself is the same in both). Leaves them shown. */
-const ink = async (page: Page) => {
+const ink = async (page: Page, from = 0, to = 1) => {
   await settle(page);
-  const shown = await grey(page);
+  const shown = await greyBetween(page, from, to);
   await showDrawings(page).click();
   await settle(page);
-  const hidden = await grey(page);
+  const hidden = await greyBetween(page, from, to);
   await showDrawings(page).click();
   await expect(showDrawings(page)).toHaveAttribute("aria-pressed", "true");
   return shown - hidden;
@@ -193,7 +200,7 @@ test.describe("Practice replay chart: drawings", () => {
   });
 
   test("a drawing prints no date or time: nothing in the chart's text changes and the store holds numbers only", async ({ page }) => {
-    const readout = () => page.locator("section[aria-label='TSLA 1m market chart']").innerText();
+    const readout = () => page.locator(CHART).innerText();
     const text = await readout();
     await drawing(page).click();
     await tool(page, "Rectangle").click();
@@ -287,5 +294,29 @@ test.describe("Practice replay chart: drawings", () => {
     await page.getByRole("dialog", { name: "Chart settings" }).getByRole("radio", { name: "Candles" }).check();
     await page.getByRole("button", { name: "Chart", exact: true }).click();
     await expect.poll(() => ink(page)).toBeGreaterThan(100);
+  });
+
+  // A drawing is anchored in (time, price), so it keeps its place when the interval changes. A 5m bar at 09:40 is no 15m bar time: its corner sits between
+  // two 15m bars, and it must still be painted there, not collapsed onto the left edge.
+  test("a rectangle drawn on 5m between times that are no 15m bar time is still painted on 15m", async ({ page, context }) => {
+    await jumpByApi(context, lane.threadId, `${DAY}T10:00:00${ET_OFFSET}`);
+    await expect(page.getByTestId("thread-clock-time")).toContainText("10:00:00 AM");
+    await interval(page, "5m").click();
+    await expect(page.locator("section[aria-label='TSLA 5m market chart']")).toBeVisible();
+    await drawing(page).click();
+    await tool(page, "Rectangle").click();
+    await drag(page, [0.3, 0.35], [0.7, 0.65]);
+    await expect.poll(() => count(page)).toBe(1);
+    await drawing(page).click(); // Draw off before the chart is switched
+    const anchors = (await stored(page)).items;
+    // A 15m bar starts on a quarter hour (09:30 ET, then every 15 minutes): both corners must be off those, or this step proves nothing.
+    expect(anchors[0].a.t % 900, "the first corner is no 15m bar time").not.toBe(0);
+    expect(anchors[0].b.t % 900, "the second corner is no 15m bar time").not.toBe(0);
+
+    await interval(page, "15m").click();
+    await expect(page.locator("section[aria-label='TSLA 15m market chart']")).toBeVisible();
+    // Inside the plot, a tenth to nine tenths of its width: a corner collapsed onto the left edge paints a line there and nothing in the middle.
+    await expect.poll(() => ink(page, 0.1, 0.9), "the rectangle is painted inside the plot").toBeGreaterThan(100);
+    expect((await stored(page)).items, "the switch leaves the anchors as they were").toEqual(anchors);
   });
 });
