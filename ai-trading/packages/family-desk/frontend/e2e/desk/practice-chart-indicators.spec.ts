@@ -118,6 +118,39 @@ test.describe("Practice replay chart: indicators", () => {
     expect(rows[0], "the price pane is taller than every indicator pane").toBeGreaterThan(Math.max(rows[2]!, rows[4]!, rows[6]!));
   });
 
+  // M2 (live walk, 2026-12-15): "Latest" sat at the bottom-right of the whole canvas, on top of the lowest indicator pane's axis tags. It rests on the price pane's
+  // bottom edge instead. The chart keeps each indicator pane's top on its wrapper (`data-pane-tops`, px from the wrapper's top), since a canvas has no element per pane.
+  test("with MACD and RSI on and the view parked, Latest sits above the first indicator pane, clear of every pane's tags; with no pane it sits above the time axis", async ({ page }) => {
+    const wrap = page.locator("section[aria-label$='market chart'] [data-pane-tops]");
+    const latest = page.getByRole("button", { name: "Latest", exact: true });
+    const plot = (await page.locator("section[aria-label$='market chart'] canvas").first().boundingBox())!;
+    const parkAway = async () => {
+      const y = plot.y + plot.height / 3;
+      await page.mouse.move(plot.x + plot.width * 0.7, y);
+      await page.mouse.down();
+      await page.mouse.move(plot.x + plot.width * 0.7 - 100, y, { steps: 12 });
+      await page.mouse.up();
+      await expect(latest, "parked: Latest shows").toBeVisible();
+    };
+    await parkAway();
+    const wrapBox = (await wrap.boundingBox())!;
+    const bare = (await latest.boundingBox())!;
+    expect(bare.y + bare.height, "no indicator pane: Latest clears the time axis, as before").toBeLessThanOrEqual(wrapBox.y + wrapBox.height - 8);
+    expect(await wrap.getAttribute("data-pane-tops"), "no indicator pane: no pane tops").toBe("");
+
+    await setting(page, "MACD (12, 26, 9)", true);
+    await setting(page, "RSI (14)", true);
+    await expect.poll(() => panesDrawn(page)).toBe(3);
+    await expect(latest, "the view is still parked").toBeVisible();
+    await expect.poll(async () => (await wrap.getAttribute("data-pane-tops"))!.split(",").length, { message: "the chart has reported both panes' tops" }).toBe(2);
+    const tops = (await wrap.getAttribute("data-pane-tops"))!.split(",").map(Number);
+    const firstPaneTop = (await wrap.boundingBox())!.y + tops[0]!;
+    // The button's box must not reach into any indicator pane: every pane starts at or below the first one's top.
+    await expect.poll(async () => { const box = (await latest.boundingBox())!; return box.y + box.height; }, { message: "Latest rests on the price pane's bottom edge, above both indicator panes" }).toBeLessThanOrEqual(firstPaneTop);
+    const box = (await latest.boundingBox())!;
+    expect(box.y, "and stays inside the price pane, below the chart's top").toBeGreaterThan((await wrap.boundingBox())!.y + 40);
+  });
+
   test("a store from before the indicators (version 1) is dropped and the default chart shows", async ({ page }) => {
     await page.evaluate((key) => localStorage.setItem(key, '{"v":1,"type":"line","on":{"vwap":false,"ema9":true,"ema21":true,"volume":true,"prior_close":true,"session":true,"opening_range":true}}'), STORE_KEY);
     await page.reload();
