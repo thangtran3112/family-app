@@ -1062,6 +1062,7 @@ def advance(
     )
     frame["paused"] = None  # the clock never stops for a stop (a crossed stop is a flag); the response leaves None out
     frame["fills"] = None  # a resting order fills when the thread's clock crosses it, not on a sync
+    frame["thread"] = _threads().brief(db, row.thread_id)  # another lane's fill, settled above, moved the balance
     return frame
 
 

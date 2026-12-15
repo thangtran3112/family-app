@@ -5,7 +5,7 @@ import { DeskApiError, READ_TIMEOUT_MS } from "../api/client.ts";
 import { backoffMs } from "../desk/backoff.ts";
 import { advanceReplay, cancelOrder, loadReplayFeed, loadReplaySession, placeMark, placeOrder, undoMark, type AdvanceTarget, type OrderBody, type TapeParams } from "../desk/replay.ts";
 import { PRACTICE_COPY, practiceText } from "../desk/freshness.ts";
-import { applyAdvance, filledAt, ordersClosedSince, syncTarget, viewAfterReread, viewFromFeed, type ReplayView } from "./feedState.ts";
+import { applyAdvance, filledAt, ordersClosedSince, sessionAfterAdvance, syncTarget, viewAfterReread, viewFromFeed, type ReplayView } from "./feedState.ts";
 import { markForAction, noteMark, stopMark, type MarkBuild, type MarkDraft } from "./markInput.ts";
 import type { EntryOrExit } from "./keys.ts";
 import { canUndoLast, lastMark } from "./marks.ts";
@@ -230,7 +230,7 @@ export function useReplaySession(id: number | null): ReplaySessionApi {
         lastAnswer.current = performance.now();
         setStalled(false);
         setError(null);
-        if (delta.orders.length > 0) setSession((current) => (current ? { ...current, orders: delta.orders } : current));
+        setSession((current) => (current ? sessionAfterAdvance(current, delta) : current));
         if (closed.length > 0) {
           const prices = filledAt(closed);
           if (prices !== "") say("info", practiceText("orderFilled", { price: prices }));
