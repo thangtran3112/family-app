@@ -201,3 +201,14 @@ test("with the server's rows RSI and MACD panes are drawn from them, and the bro
   assert.ok(series.panes[0]!.series[0]!.values.every((v) => v === 55));
   assert.equal(series.panes[2]!.series[0]!.values.length, bars.bars.length);
 });
+
+test("a browser-computed indicator is computed once per bars array: turning another on reuses it, a new bar array runs again", () => {
+  const long = Array.from({ length: 300 }, (_, i) => ({ t: `2026-01-01T00:${String(i % 60).padStart(2, "0")}:00Z`, o: 100 + i, h: 102 + i, l: 99 + i, c: 101 + i, v: 10, ext: false }));
+  const first = buildChartSeries(long, new Set(["sma50", "atr"]), "1d");
+  const more = buildChartSeries(long, new Set(["sma50", "atr", "stoch"]), "1d");
+  assert.equal(more.overlays[0]!.values, first.overlays[0]!.values, "SMA 50 is the very same array");
+  assert.equal(more.panes.find((pane) => pane.id === "atr")!.series[0]!.values, first.panes[0]!.series[0]!.values);
+  const next = buildChartSeries([...long], new Set(["sma50"]), "1d");
+  assert.notEqual(next.overlays[0]!.values, first.overlays[0]!.values, "a new bars array is computed again");
+  assert.deepEqual(next.overlays[0]!.values, first.overlays[0]!.values);
+});

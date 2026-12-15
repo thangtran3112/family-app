@@ -68,6 +68,7 @@ test.describe("Practice replay chart: indicators", () => {
 
       await legendButton(page, overlay.legend).click();
       await expect(legendButton(page, overlay.legend)).toHaveCount(0);
+      await expect(legendButton(page, "EMA 21"), "the entry went away: focus moves to the one now in its place, not to the page").toBeFocused();
       expect((await stored(page)).on[overlay.id]).toBe(false);
       await chartSettings(page).click();
       await expect(popover(page).getByRole("checkbox", { name: overlay.setting, exact: true })).not.toBeChecked();
@@ -90,6 +91,7 @@ test.describe("Practice replay chart: indicators", () => {
       await legendButton(page, pane.legend).click();
       await expect.poll(() => panesDrawn(page)).toBe(1);
       await expect(legendButton(page, pane.legend)).toHaveCount(0);
+      await expect(legendButton(page, "EMA 21"), "the entry went away: focus moves to the one now in its place, not to the page").toBeFocused();
       await setting(page, pane.setting, true);
       await expect.poll(() => panesDrawn(page)).toBe(2);
       await setting(page, pane.setting, false);

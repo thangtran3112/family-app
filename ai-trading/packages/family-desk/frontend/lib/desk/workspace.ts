@@ -51,6 +51,18 @@ export function toggleIndicator(current: ReadonlySet<IndicatorId>, id: Indicator
   return next;
 }
 
+/**
+ * What the browser-computed indicators answered for one bars array, by indicator: turning another one on or off (or a pane or an interval
+ * switch that hands back the same bars) reuses the rest instead of running every line again over up to 6,000 bars. A new bar is a new array: all of them run again.
+ */
+const computed = new WeakMap<object, Map<string, unknown>>();
+function memo<T>(bars: object, key: string, compute: () => T): T {
+  const mine = computed.get(bars) ?? new Map<string, unknown>();
+  computed.set(bars, mine);
+  if (!mine.has(key)) mine.set(key, compute());
+  return mine.get(key) as T;
+}
+
 export type ChartSeries = { overlays: MarketChartOverlay[]; panes: MarketChartPane[]; volume: boolean };
 
 /** Indicator values the server computed, one entry per bar drawn (null where a value has not warmed up). The replay chart draws these (ADR-0022). */
@@ -80,11 +92,11 @@ export function buildChartSeries(
   }
   if (indicators.has("ema9")) overlays.push({ id: "ema9", label: "EMA 9", ...OVERLAY_LOOK.ema9, values: server ? server.ema9 : calcEMAWithGaps(closes, 9) });
   if (indicators.has("ema21")) overlays.push({ id: "ema21", label: "EMA 21", ...OVERLAY_LOOK.ema21, values: server ? server.ema21 : calcEMAWithGaps(closes, 21) });
-  if (indicators.has("sma50")) overlays.push({ id: "sma50", label: "SMA 50", ...OVERLAY_LOOK.sma50, values: calcMAWithGaps(closes, 50) });
-  if (indicators.has("sma200")) overlays.push({ id: "sma200", label: "SMA 200", ...OVERLAY_LOOK.sma200, values: calcMAWithGaps(closes, 200) });
+  if (indicators.has("sma50")) overlays.push({ id: "sma50", label: "SMA 50", ...OVERLAY_LOOK.sma50, values: memo(bars, "sma50", () => calcMAWithGaps(closes, 50)) });
+  if (indicators.has("sma200")) overlays.push({ id: "sma200", label: "SMA 200", ...OVERLAY_LOOK.sma200, values: memo(bars, "sma200", () => calcMAWithGaps(closes, 200)) });
   if (indicators.has("boll")) {
     // Three lines, one control: the legend names the middle (`BOLL_BANDS` are the other two).
-    const band = calcBOLLWithGaps(closes, 20, 2);
+    const band = memo(bars, "boll", () => calcBOLLWithGaps(closes, 20, 2));
     overlays.push({ id: "boll", label: "BB 20, 2", ...OVERLAY_LOOK.boll, values: band.mid });
     overlays.push({ id: "boll-upper", label: "BB upper", ...OVERLAY_LOOK.boll, style: "dashed", values: band.upper });
     overlays.push({ id: "boll-lower", label: "BB lower", ...OVERLAY_LOOK.boll, style: "dashed", values: band.lower });
@@ -115,7 +127,7 @@ export function buildChartSeries(
     });
   }
   if (indicators.has("stoch")) {
-    const stoch = calcStochasticWithGaps(bars);
+    const stoch = memo(bars, "stoch", () => calcStochasticWithGaps(bars));
     panes.push({
       id: "stoch",
       label: "Stoch (14, 3, 3)",
@@ -128,7 +140,7 @@ export function buildChartSeries(
     });
   }
   if (indicators.has("atr")) {
-    panes.push({ id: "atr", label: "ATR (14)", height: 120, series: [{ id: "atr-line", label: "ATR (14)", color: TEXT, kind: "line", values: calcATRWithGaps(bars) }] });
+    panes.push({ id: "atr", label: "ATR (14)", height: 120, series: [{ id: "atr-line", label: "ATR (14)", color: TEXT, kind: "line", values: memo(bars, "atr", () => calcATRWithGaps(bars)) }] });
   }
   return { overlays, panes, volume: indicators.has("volume") };
 }

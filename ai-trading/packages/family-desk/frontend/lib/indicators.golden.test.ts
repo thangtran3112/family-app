@@ -189,7 +189,29 @@ test("real TSLA minute VWAP matches the independent loop, restarting at the 09-2
   assert.ok(bars.slice(0, open).filter((bar) => !bar.ext).length === 20 && bars.filter((bar) => bar.ext).length === 40);
 });
 
-// ---- SMA 50 / SMA 200, Bollinger Bands, Stochastic, ATR: hand-computed on one fixed 20-bar series ----
+// ---- SMA 50 / 100 / 200, Stochastic, ATR 14 on the real daily bars: TA-Lib at the last bar, and the ATR warm-up from the independent loop ----
+const highs = golden.daily.rows.map((row) => row[1]);
+const lows = golden.daily.rows.map((row) => row[2]);
+
+test("real TSLA daily SMA 50, 100 and 200 match TA-Lib at the last bar and start at bar 49, 99 and 199", () => {
+  for (const [period, key] of [[50, "sma_50"], [100, "sma_100"], [200, "sma_200"]] as const) {
+    const sma = calcMA(closes, period);
+    near(last(sma), golden.daily_last[key]!, 1e-9, `SMA ${period}`);
+    assert.equal(sma.findIndex((value) => value !== null), period - 1, `SMA ${period} first bar`);
+  }
+});
+
+test("real TSLA daily Stochastic (14, 3, 3) and ATR 14 match TA-Lib at the last bar, and the ATR warm-up matches the loop", () => {
+  const stoch = calcStochastic(highs, lows, closes, 14, 3, 3);
+  near(last(stoch.k), golden.daily_last.stoch_k!, 1e-9, "Stochastic %K");
+  near(last(stoch.d), golden.daily_last.stoch_d!, 1e-9, "Stochastic %D");
+  const atr = calcATR(highs, lows, closes, 14);
+  near(last(atr), golden.daily_last.atr_14!, 1e-9, "ATR 14");
+  for (const [index, expected] of golden.daily_warmup.atr_14!) near(atr[index], expected, 1e-9, `ATR 14 bar ${index}`);
+  assert.equal(atr.findIndex((value) => value !== null), 13);
+});
+
+// ---- Bollinger Bands, and the same indicators on one fixed 20-bar series: hand-computed ----
 // Every number below is worked from the textbook formula on these integers, not read off the code under test.
 //   bar:   0  1  2  3  4  5  6  7  8  9 10 11 12 13 14 15 16 17 18 19
 const H = [10, 11, 12, 11, 13, 14, 13, 15, 16, 15, 14, 16, 17, 18, 17, 16, 18, 19, 18, 20];
@@ -206,7 +228,7 @@ test("SMA 50 and SMA 200 start only when 50 and 200 closes exist, and are the pl
   near(sma200[209], 110.5, 1e-12); // mean of 11..210 = (11 + 210) / 2
 });
 
-test("Bollinger (5, 2): middle = mean of 5 closes, bands = middle +- 2 population standard deviations", () => {
+test("Bollinger (5, 2): middle = mean of 5 closes, bands = middle +- 2 population standard deviations (divide by N, not N - 1)", () => {
   // Bar 4 closes 9,10,11,10,12: mean 10.4, variance (1.96 + 0.16 + 0.36 + 0.16 + 2.56) / 5 = 1.04, sd = sqrt(1.04) = 1.0198039.
   // Bar 7 closes 10,12,13,12,14: mean 12.2, variance (4.84 + 0.04 + 0.64 + 0.04 + 3.24) / 5 = 1.76, sd = sqrt(1.76) = 1.3266499.
   const { upper, mid, lower } = calcBOLL(C, 5, 2);
@@ -217,6 +239,19 @@ test("Bollinger (5, 2): middle = mean of 5 closes, bands = middle +- 2 populatio
   near(mid[7], 12.2, 1e-12);
   near(upper[7], 14.8532998, 1e-7); // 12.2 + 2 * 1.3266499
   near(lower[7], 9.5467002, 1e-7);
+  // A sample deviation (divide by N - 1) would give sd 1.1401754 at bar 4 and put the upper band at 12.6803509: the bands are not that.
+  assert.ok(Math.abs(upper[4]! - (10.4 + 2 * Math.sqrt(5.2 / 4))) > 0.2);
+});
+
+test("Bollinger (20, 2) on the real daily bars: the middle is the SMA 20 TA-Lib reports and the bands are symmetric about it", () => {
+  const { upper, mid, lower } = calcBOLL(closes, 20, 2);
+  near(last(mid), golden.daily_last.sma_20!, 1e-9, "middle band");
+  near(last(upper)! - last(mid)!, last(mid)! - last(lower)!, 1e-9, "symmetric");
+  // Population deviation of the last 20 closes, from the definition.
+  const window = closes.slice(-20);
+  const mean = window.reduce((sum, value) => sum + value, 0) / 20;
+  near(last(upper), mean + 2 * Math.sqrt(window.reduce((sum, value) => sum + (value - mean) ** 2, 0) / 20), 1e-9, "upper band");
+  assert.equal(mid.findIndex((value) => value !== null), 19);
 });
 
 test("Stochastic (14, 3, 3): raw %K, slow %K = mean of 3 raw, %D = mean of 3 slow %K", () => {
