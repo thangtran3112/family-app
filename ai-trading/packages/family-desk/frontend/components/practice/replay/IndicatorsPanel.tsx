@@ -13,7 +13,7 @@ import styles from "./replay.module.css";
  * says. The numbers are the server's, from the same cut as the chart and the price, so they move as the replay does and never look ahead. `timeframe` names
  * the candle they are computed on ("15m", "Daily").
  */
-export function IndicatorsPanel({ bars, interval, timeframe, server }: { bars: readonly ChartBar[]; interval: string; timeframe: string; /** The server's indicator rows laid on `bars` (ADR-0022); left out (the Daily view), the values are computed from `bars`. */ server?: ServerSeries }) {
+export function IndicatorsPanel({ bars, interval, timeframe, server }: { bars: readonly ChartBar[]; interval: string; timeframe: string; /** The server's indicator rows laid on `bars` (ADR-0022); left out, the values are computed from `bars` (the replay always passes them). */ server?: ServerSeries }) {
   const groups = useMemo(() => indicatorGroups(bars, interval, server), [bars, interval, server]);
   return (
     <section className={styles.sessionSection} aria-label={PRACTICE_COPY.indicatorsTitle} data-testid="indicators-panel">

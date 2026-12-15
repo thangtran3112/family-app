@@ -15,7 +15,8 @@ Paths in `paths:` are relative to `ai-trading/`. These are owner decisions for t
 ## Indicators and chart
 
 - The replay's left rail shows the technical indicators: RSI 14, MACD 12/26/9, VWAP, EMA 9/21. They are the server's causal values at the thread time, from the same cut as the bars (ADR-0022, invariants 4 and 6). The browser lines them up with the bars and computes nothing (`frontend/lib/replay/serverIndicators.ts`). No value may use a bar past the revealed one.
-- Conflict, unresolved: ADR-0020 (accepted 2026-11-01) says the left rail is computed in the browser by `buildChartSeries` over the bars the server has revealed, not from the live Technicals endpoint. ADR-0022 and `serverIndicators.ts` say the server computes them. The owner decides which holds.
+- Ruling (owner, 2026-12-15, [ADR-0027](../../decisions/adr/ADR-0027-indicator-source-server-core-browser-extras.md)): RSI, MACD, VWAP and EMA 9/21 are the server's (ADR-0022 holds for them; ADR-0020's browser sentence is superseded). Chart-only extras (SMA 50/200, Bollinger, Stochastic, ATR) may be computed in the browser from the revealed bars, only while toggled on.
+- A future indicator that a server feature (signals, alerts, screens, Technicals) also uses must have one implementation, or add itself to the shared golden fixture. Never from unrevealed bars or the live Technicals endpoint.
 - The chart has no time control. ADR-0025 removes "the chart JumpMenu, 'To the next signal', standalone 'Replay again'". Time moves only at the thread, on its Summary: Play, Pause, speed, Jump and Next open (`frontend/components/practice/hub/ThreadClockPanel.tsx`).
 - The chart library is lightweight-charts 5.2.0 (`frontend/package.json`). It clamps `setVisibleLogicalRange` so that two bars stay on screen (`frontend/lib/chart-data.ts`, `pinnedRange`). A new bar hands every series its whole data again, so a long series is cut into runs with `ChunkedSeries` (`frontend/lib/chart-chunks.ts`).
 
