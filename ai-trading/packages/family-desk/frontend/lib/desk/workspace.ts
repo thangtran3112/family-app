@@ -5,7 +5,7 @@ import type { Condition, Operand } from "@ai-trading/contracts";
 import type { AlertStrategy, Bars, BiasLabel, Technicals } from "../api/schemas.ts";
 import { currentValue, type CrosshairPoint } from "../chart-data.ts";
 import { chartPalette } from "./chartPalette.ts";
-import { calcEMAWithGaps, calcMACDWithGaps, calcMAWithGaps, calcRSIWithGaps, calcVWAPWithGaps } from "../indicators-with-gaps.ts";
+import { calcATRWithGaps, calcBOLLWithGaps, calcEMAWithGaps, calcMACDWithGaps, calcMAWithGaps, calcRSIWithGaps, calcStochasticWithGaps, calcVWAPWithGaps } from "../indicators-with-gaps.ts";
 import { formatPrice, formatSignedPct } from "./format.ts";
 import { isIntraday } from "./timeframes.ts";
 
@@ -18,14 +18,17 @@ const AMBER = "#FFB020";
 const UP = "#30D158";
 const DOWN = "#FF453A";
 
-/** How the three replay overlays look (the chart and the settings swatches both read it): colour, and EMA 21 dashed. */
+/** How the replay overlays look (the chart and the settings swatches both read it): colour, and the slower lines dashed. Bollinger's bands are dashed around its solid middle. */
 export const OVERLAY_LOOK = {
   vwap: { color: AMBER },
   ema9: { color: TEXT },
   ema21: { color: MUTED, style: "dashed" as const },
+  sma50: { color: chartPalette.price },
+  sma200: { color: chartPalette.price, style: "dashed" as const },
+  boll: { color: chartPalette.ai },
 };
 
-export type IndicatorId = "vwap" | "ema9" | "ema21" | "sma50" | "sma200" | "volume" | "rsi" | "macd";
+export type IndicatorId = "vwap" | "ema9" | "ema21" | "sma50" | "sma200" | "boll" | "volume" | "rsi" | "macd" | "stoch" | "atr";
 export type IndicatorOption = { id: IndicatorId; label: string; group: "Overlays" | "Panes"; defaultOn: boolean };
 
 export const INDICATOR_OPTIONS: readonly IndicatorOption[] = [
@@ -77,8 +80,15 @@ export function buildChartSeries(
   }
   if (indicators.has("ema9")) overlays.push({ id: "ema9", label: "EMA 9", ...OVERLAY_LOOK.ema9, values: server ? server.ema9 : calcEMAWithGaps(closes, 9) });
   if (indicators.has("ema21")) overlays.push({ id: "ema21", label: "EMA 21", ...OVERLAY_LOOK.ema21, values: server ? server.ema21 : calcEMAWithGaps(closes, 21) });
-  if (indicators.has("sma50")) overlays.push({ id: "sma50", label: "SMA 50", color: TEXT, style: "dashed", values: calcMAWithGaps(closes, 50) });
-  if (indicators.has("sma200")) overlays.push({ id: "sma200", label: "SMA 200", color: MUTED, values: calcMAWithGaps(closes, 200) });
+  if (indicators.has("sma50")) overlays.push({ id: "sma50", label: "SMA 50", ...OVERLAY_LOOK.sma50, values: calcMAWithGaps(closes, 50) });
+  if (indicators.has("sma200")) overlays.push({ id: "sma200", label: "SMA 200", ...OVERLAY_LOOK.sma200, values: calcMAWithGaps(closes, 200) });
+  if (indicators.has("boll")) {
+    // Three lines, one control: the legend names the middle (`BOLL_BANDS` are the other two).
+    const band = calcBOLLWithGaps(closes, 20, 2);
+    overlays.push({ id: "boll", label: "BB 20, 2", ...OVERLAY_LOOK.boll, values: band.mid });
+    overlays.push({ id: "boll-upper", label: "BB upper", ...OVERLAY_LOOK.boll, style: "dashed", values: band.upper });
+    overlays.push({ id: "boll-lower", label: "BB lower", ...OVERLAY_LOOK.boll, style: "dashed", values: band.lower });
+  }
 
   const panes: MarketChartPane[] = [];
   if (indicators.has("rsi")) {
@@ -104,8 +114,27 @@ export function buildChartSeries(
       ],
     });
   }
+  if (indicators.has("stoch")) {
+    const stoch = calcStochasticWithGaps(bars);
+    panes.push({
+      id: "stoch",
+      label: "Stoch (14, 3, 3)",
+      height: 120,
+      references: [{ value: 80, label: "80" }, { value: 20, label: "20" }],
+      series: [
+        { id: "stoch-k", label: "%K", color: TEXT, kind: "line", values: stoch.k },
+        { id: "stoch-d", label: "%D", color: MUTED, kind: "line", values: stoch.d },
+      ],
+    });
+  }
+  if (indicators.has("atr")) {
+    panes.push({ id: "atr", label: "ATR (14)", height: 120, series: [{ id: "atr-line", label: "ATR (14)", color: TEXT, kind: "line", values: calcATRWithGaps(bars) }] });
+  }
   return { overlays, panes, volume: indicators.has("volume") };
 }
+
+/** The two extra lines of Bollinger Bands: drawn with the middle, never named in the legend. */
+export const BOLL_BANDS: ReadonlySet<string> = new Set(["boll-upper", "boll-lower"]);
 
 export type AlertLevel = { price: number; name: string; strategyId: number };
 

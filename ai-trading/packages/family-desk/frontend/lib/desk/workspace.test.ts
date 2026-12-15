@@ -178,3 +178,26 @@ test("legend: a hidden overlay stays listed with its value replaced by 'hidden',
   assert.notEqual(legend.items[0]!.value, "hidden");
   assert.equal(legendModel("NVDA", "15m", bars.bars, overlays, null).items.every((item) => !item.hidden), true, "none hidden by default");
 });
+
+test("series: Bollinger is three lines (middle solid, bands dashed), SMA 50 and 200 start late, Stochastic and ATR are panes", () => {
+  const long = Array.from({ length: 260 }, (_, i) => ({ t: `2026-01-01T${String(i % 24).padStart(2, "0")}:00:00Z`, o: 100 + i, h: 102 + i, l: 99 + i, c: 101 + i, v: 10, ext: false }));
+  const series = buildChartSeries(long, new Set(["sma50", "sma200", "boll", "stoch", "atr"]), "1d");
+  assert.deepEqual(series.overlays.map((o) => [o.id, o.style ?? "solid"]), [["sma50", "solid"], ["sma200", "dashed"], ["boll", "solid"], ["boll-upper", "dashed"], ["boll-lower", "dashed"]]);
+  const values = (id: string) => series.overlays.find((o) => o.id === id)!.values;
+  assert.equal(values("sma50").findIndex((v) => v !== null), 49);
+  assert.equal(values("sma200").findIndex((v) => v !== null), 199);
+  assert.equal(values("boll").findIndex((v) => v !== null), 19);
+  assert.ok(values("boll-upper")[30]! > values("boll")[30]! && values("boll-lower")[30]! < values("boll")[30]!);
+  assert.deepEqual(series.panes.map((p) => [p.id, p.series.map((item) => item.id)]), [["stoch", ["stoch-k", "stoch-d"]], ["atr", ["atr-line"]]]);
+  assert.deepEqual(series.panes[0]!.references?.map((r) => r.value), [80, 20]);
+  assert.equal(series.panes[1]!.series[0]!.values.findIndex((v) => v !== null), 13);
+});
+
+test("with the server's rows RSI and MACD panes are drawn from them, and the browser-computed ones from the revealed bars", () => {
+  const rows = bars.bars.map((_, i) => i);
+  const server = { vwap: rows, ema9: rows, ema21: rows, rsi14: rows.map(() => 55), macd: { dif: rows, signal: rows, histogram: rows } };
+  const series = buildChartSeries(bars.bars, new Set(["rsi", "macd", "atr"]), "15m", "stock", server);
+  assert.deepEqual(series.panes.map((p) => p.id), ["rsi", "macd", "atr"]);
+  assert.ok(series.panes[0]!.series[0]!.values.every((v) => v === 55));
+  assert.equal(series.panes[2]!.series[0]!.values.length, bars.bars.length);
+});
