@@ -23,7 +23,7 @@ Each topic has its own file in `.claude/rules/`. Claude Code loads them natively
 - Hostnames: `.claude/rules/hostnames.md`.
 - Secrets and environment values: `.claude/rules/secrets-and-env.md`. The shared Firestore and secret rules are in the root `.claude/rules/shared-infrastructure.md`.
 - Infrastructure and deploy artifacts: `.claude/rules/infrastructure.md`.
-- Upstream apps (submodules and wrappers): `.claude/rules/upstream-apps.md`, loaded for the upstream paths.
+- Upstream apps (submodules, OpenAI-only and fork rules): `.claude/rules/upstream-apps.md`. The Vibe wrapper overlay: `.claude/rules/upstream-wrappers.md`, loaded for the wrapper paths.
 - Verification gates: `.claude/rules/verification.md`.
 - Git and delivery, including the standing delivery authorization: `.claude/rules/git-and-delivery.md`.
 - Family Desk Practice: `.claude/rules/family-desk-practice.md`, loaded for `packages/family-desk/`.

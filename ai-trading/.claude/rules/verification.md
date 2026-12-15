@@ -1,8 +1,3 @@
----
-paths:
-  - "**"
----
-
 # ai-trading verification gates
 
 `ai-trading-ci.yml` runs the Desk backend, Desk contracts, Desk frontend, Hub frontend, Go bridge and common unit gates on pull requests to `dev` and pushes to `dev` ([ADR-0015](decisions/adr/ADR-0015-reenable-ci-tests.md), which supersedes ADR-0013 for ai-trading); `main` stays deploy-only. Every other command below is still a local gate: the delivering session runs the ones its change touches before it opens a pull request or releases, and reports the result. Nothing automated checks them later. The Alpaca live smoke test (`internal/providers/alpaca/live_smoke_test.go`) skips without `ALPACA_API_KEY_ID` and `ALPACA_API_SECRET_KEY`; run it locally with the keys from `family_config.py` (command in the file header) after changing the Alpaca provider or the bar archive.

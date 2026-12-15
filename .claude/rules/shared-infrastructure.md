@@ -28,4 +28,4 @@ Applies to every family-app package: the shared VPS, Firestore `family-config`, 
 - Infrastructure is code under `infrastructure/`; no console edits.
 - Provision every resource as code through the shared `infrastructure/` tree. Never change GCP, Cloudflare, GitHub, or VPS settings by hand in a console. The one named exception is the shared Cloudflare token's own permission scope ("Cloudflare API Token" above): that token's *value* is never generated or stored by Terraform, so widening what it's allowed to do is a dashboard action taken with the user, not a console edit to a provisioned resource.
 - GCP commands use `CLOUDSDK_ACTIVE_CONFIG_NAME=personal`.
-- GCP commands from the operator machine must use the personal gcloud configuration: prefix them with `CLOUDSDK_ACTIVE_CONFIG_NAME=personal`. The default active configuration (`chartflow`) is a work account; never touch it.
+- GCP commands from the operator machine must use the personal gcloud configuration: prefix them with `CLOUDSDK_ACTIVE_CONFIG_NAME=personal`. The default active gcloud configuration is a work account; never touch it.
