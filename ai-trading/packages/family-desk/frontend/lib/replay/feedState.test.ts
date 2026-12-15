@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { applyAdvance, chartBars, filledAt, isQuietTape, mergeBars, ordersClosedSince, paceOf, syncTarget, TAPE_CAP, viewAfterReread, viewClock, viewFromFeed } from "./feedState.ts";
-import { delta, feed, overnightDelta, overnightFeed } from "./fixtures.ts";
-import { OrderSchema, ReplayDeltaSchema, ReplayFeedSchema } from "./schemas.ts";
+import { applyAdvance, chartBars, filledAt, isQuietTape, mergeBars, ordersClosedSince, paceOf, sessionAfterAdvance, syncTarget, TAPE_CAP, viewAfterReread, viewClock, viewFromFeed } from "./feedState.ts";
+import { delta, feed, overnightDelta, overnightFeed, session } from "./fixtures.ts";
+import { OrderSchema, ReplayDeltaSchema, ReplayFeedSchema, ReplaySessionSchema } from "./schemas.ts";
 
 const base = () => viewFromFeed(ReplayFeedSchema.parse({ ...feed, bars: [], prints: { ...feed.prints, rows: [] }, signals: [] }), "5m");
 const next = (overrides: Record<string, unknown>) => ReplayDeltaSchema.parse({ ...delta, ...overrides });
@@ -297,4 +297,13 @@ test("a re-read commits the feed at T with behindClock false: the feed's flag is
   assert.equal(stillBehind.behindClock, true);
   const caught = applyAdvance(fresh, ReplayDeltaSchema.parse({ ...delta, revealed_through: "2026-04-07T14:30:00Z", day_clock: "2026-04-07T14:30:00Z", behind_clock: false }));
   assert.equal(caught.behindClock, false);
+});
+
+test("a sync answer's thread header replaces the held one, so another lane's fill reaches this lane's balance", () => {
+  const brief = { id: 7, mode: "day", status: "active", label: "SIMULATED" };
+  const held = ReplaySessionSchema.parse({ ...session, thread_id: 7, thread: { ...brief, balance: 50000 } });
+  const moved = sessionAfterAdvance(held, next({ thread: { ...brief, balance: 49000 } }));
+  assert.equal(moved.thread?.balance, 49000);
+  assert.equal(sessionAfterAdvance(held, next({})), held, "an answer without a header changes nothing");
+  assert.equal(sessionAfterAdvance(held, next({ orders: [] })), held, "an answer with no orders keeps the held list");
 });

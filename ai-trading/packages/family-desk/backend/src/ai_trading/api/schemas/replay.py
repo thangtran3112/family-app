@@ -481,6 +481,10 @@ class AdvanceOut(SwingOptional):
     # the day thread's server-side clock while it RUNS (ADR-0018): the chart follows it and shows a hint when it is not.
     # Left out of the JSON when the clock is not running (and always for a swing or a standalone session).
     thread_clock: ThreadClockStateOut | None = None
+    # a sync answer only: the thread header as it stands now. The clock settles every lane's resting orders in whichever
+    # lane syncs first, and this answer carries the asking lane's orders only, so another lane's fill moves the balance
+    # here without touching anything else in it. Left out of a feed.
+    thread: ThreadBriefOut | None = None
     # a stop was crossed on any open name of the day: play stopped at the close of its bar (a swing or a day session).
     # Left out of the JSON while there is no pause.
     paused: PausedOut | None = None

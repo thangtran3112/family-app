@@ -407,6 +407,16 @@
             ],
             "title": "Strip"
           },
+          "thread": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ThreadBriefOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "thread_clock": {
             "anyOf": [
               {
@@ -3753,6 +3763,16 @@
               }
             ],
             "title": "Strip"
+          },
+          "thread": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ThreadBriefOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "thread_clock": {
             "anyOf": [
