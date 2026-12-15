@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { useDismiss } from "@/lib/desk/useDismiss";
 import { DRAWING_COLORS, DRAWING_DASHES, DRAWING_WIDTHS, FILL_OPACITIES, FONT_SIZES, type Drawing, type DrawingStyle } from "@/lib/drawings";
@@ -21,6 +21,22 @@ export function StyleBar({ drawing, drawings }: { drawing: Drawing; drawings: Dr
   const root = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState<Panel | null>(null);
   useDismiss(open !== null, root, () => setOpen(null));
+  // Escape in the bar is the bar's: with a panel open it closes the panel and hands focus back to its button; with focus on a button of the bar it lets go of
+  // it. It is taken in the capture phase, before Draw's own handler, so Draw stays on.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const inside = root.current?.contains(document.activeElement) === true;
+      if (event.key !== "Escape" || !(inside || open !== null)) return;
+      event.stopPropagation();
+      event.preventDefault();
+      const opener = root.current?.querySelector<HTMLElement>('[aria-expanded="true"]');
+      setOpen(null);
+      if (open !== null) opener?.focus();
+      else (document.activeElement as HTMLElement | null)?.blur();
+    };
+    document.addEventListener("keydown", onKey, true);
+    return () => document.removeEventListener("keydown", onKey, true);
+  }, [open]);
   if (!tool) return null;
   const { style, locked } = drawing;
   const restyle = (change: Partial<DrawingStyle>) => drawings.update(drawing.id, (current) => ({ ...current, style: { ...current.style, ...change } }));

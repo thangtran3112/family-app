@@ -4,12 +4,13 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { IChartApi, ISeriesApi, SeriesType, Time } from "lightweight-charts";
 import { chartTime, timeKey, type ChartBar } from "@/lib/chart-data";
 import { formatPrice } from "@/lib/desk/format";
-import { farEnough, handleAt, moveBy, moved, pickTop, snapToBar, type Anchor, type Drawing, type Geometry, type HandleSpec, type Px } from "@/lib/drawings";
+import { barPosition, capPoints, farEnough, handleAt, moveBy, moved, pickTop, snapToBar, type Anchor, type Drawing, type Geometry, type HandleSpec, type Px } from "@/lib/drawings";
 import { createGeometry } from "./chartGeometry";
 import { DrawingPrimitive } from "./DrawingPrimitive";
 import { DrawingToolbar } from "./DrawingToolbar";
 import { StyleBar } from "./StyleBar";
 import { TextEditor } from "./TextEditor";
+import { toolGuard } from "./tools/guard";
 import { toolOf } from "./tools/registry";
 import { newDrawingId, type Drawings } from "./useDrawings";
 import styles from "./drawings.module.css";
@@ -26,18 +27,12 @@ type Creation = { points: Anchor[]; press: Px | null; last: Px };
 type Edit = { original: Drawing; how: { move: Px } | { handle: HandleSpec }; now: Drawing | null };
 type Editing = { drawing: Drawing; isNew: boolean; at: Px };
 
-/** The style bar floats above the drawing (below it when there is no room), written straight to the element: a pan moves it on every paint. */
+/** The style bar floats over the drawing, inside the plot, written straight to the element: a pan moves it on every paint. */
 function placeStyleBar(element: HTMLElement, size: { width: number; height: number }, g: Geometry, points: readonly Anchor[]): void {
   const placed = g.place(points);
   if (!placed || placed.length === 0 || size.height === 0) return;
-  const xs = placed.map((point) => point.x);
-  const ys = placed.map((point) => point.y);
-  const top = Math.min(...ys);
-  const centre = (Math.min(...xs) + Math.max(...xs)) / 2;
-  const x = Math.max(4, Math.min(g.plot.width - size.width - 4, centre - size.width / 2));
-  const above = top - size.height - 12;
-  const y = above >= 4 ? above : Math.min(g.plot.height - size.height - 4, Math.max(...ys) + 12);
-  element.style.transform = `translate(${Math.round(x)}px, ${Math.round(Math.max(4, y))}px)`;
+  const at = barPosition(g.plot, size, placed);
+  element.style.transform = `translate(${Math.round(at.x)}px, ${Math.round(at.y)}px)`;
   element.style.visibility = "visible";
 }
 
@@ -193,6 +188,10 @@ export function DrawingLayer({ host, bars, drawings }: { host: DrawingHost | nul
       return snapToBar(at, { x, t: keysOf()[index]!, levels }) ?? { t, p };
     };
     const refresh = () => primitive.current?.refresh();
+    const hitOf = (g: Geometry, drawing: Drawing, at: Px): number | null => {
+      const def = toolOf(drawing.kind);
+      return def ? toolGuard.hit(def, g, drawing, at.x, at.y) : null;
+    };
     const sketch = (kind: string, points: Anchor[]): Drawing | null => {
       const def = toolOf(kind);
       return def ? { id: "draft", kind, points, style: def.defaultStyle } : null;
@@ -214,7 +213,7 @@ export function DrawingLayer({ host, bars, drawings }: { host: DrawingHost | nul
       const def = toolOf(kind);
       clear();
       if (!def) return;
-      const drawing: Drawing = { id: newDrawingId(), kind, points, style: { ...def.defaultStyle } };
+      const drawing: Drawing = { id: newDrawingId(), kind, points: def.points === "path" ? capPoints(points) : points, style: { ...def.defaultStyle } };
       const { drawings: current } = live.current;
       if (def.editableText) {
         const [at] = geometry().place(points) ?? [];
@@ -266,14 +265,14 @@ export function DrawingLayer({ host, bars, drawings }: { host: DrawingHost | nul
       // Select mode: a grip of the selected drawing, else the drawing under the press; empty chart is left to the chart.
       const picked = current.selected;
       const pickedDef = picked && !picked.locked ? toolOf(picked.kind) : undefined;
-      const grip = picked && pickedDef ? handleAt(pickedDef.handles(g, picked), at) : null;
+      const grip = picked && pickedDef ? handleAt(toolGuard.handles(pickedDef, g, picked), at) : null;
       if (picked && grip) {
         engaged = true;
         event.stopImmediatePropagation();
         edit.current = { original: picked, how: { handle: grip }, now: null };
         return;
       }
-      const hit = shownNow() ? pickTop(visibleRef.current, (drawing) => toolOf(drawing.kind)?.hit(g, drawing, at.x, at.y) ?? null) : null;
+      const hit = shownNow() ? pickTop(visibleRef.current, (drawing) => hitOf(g, drawing, at)) : null;
       current.select(hit?.id ?? null);
       if (!hit) return;
       engaged = true;
@@ -309,7 +308,7 @@ export function DrawingLayer({ host, bars, drawings }: { host: DrawingHost | nul
         points = moveBy(g, current.original.points, at.x - current.how.move.x, at.y - current.how.move.y);
       } else {
         const to = anchorAt(g, at);
-        points = to && current.how.handle.drag(current.original.points, to);
+        points = to && toolGuard.drag(current.how.handle, current.original, current.original.points, to);
       }
       if (!points) return;
       current.now = { ...current.original, points };
@@ -356,7 +355,7 @@ export function DrawingLayer({ host, bars, drawings }: { host: DrawingHost | nul
       const at = inPlot(event.clientX, event.clientY, false);
       if (!at || live.current.drawings.tool || !shownNow()) return;
       const g = geometry();
-      const hit = pickTop(visibleRef.current, (drawing) => toolOf(drawing.kind)?.hit(g, drawing, at.x, at.y) ?? null);
+      const hit = pickTop(visibleRef.current, (drawing) => hitOf(g, drawing, at));
       if (!hit || hit.locked || !toolOf(hit.kind)?.editableText) return;
       event.stopImmediatePropagation();
       const [place] = g.place(hit.points) ?? [];

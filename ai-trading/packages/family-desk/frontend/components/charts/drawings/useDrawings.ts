@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
-import { addDrawing, emptyHistory, readDrawings, record, redo as redoStep, removeDrawing, undo as undoStep, writeDrawings, type Anchor, type Drawing, type DrawingsState, type History } from "@/lib/drawings";
+import { addDrawing, carry, createDrawingsStore, emptyHistory, legacyKeyOf, record, redo as redoStep, removeDrawing, undo as undoStep, type Anchor, type Drawing, type DrawingsState, type History } from "@/lib/drawings";
 
 export type Drawings = {
   items: readonly Drawing[];
@@ -37,7 +37,7 @@ export type Drawings = {
   nudge: MutableRefObject<((points: Anchor[]) => Anchor[]) | null>;
 };
 
-type Snapshot = DrawingsState & { history: History<Drawing[]> };
+type Snapshot = DrawingsState & { history: History };
 
 export const newDrawingId = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 
@@ -46,8 +46,10 @@ export const newDrawingId = () => `${Date.now().toString(36)}${Math.random().toS
  * undo history are screen state, not stored: a reload comes back with the drawings and with Draw off, the chart panning as usual.
  */
 export function useDrawings(key: string): Drawings {
-  const [state, setState] = useState<Snapshot>(() => ({ ...readDrawings(window.localStorage, key), history: emptyHistory() }));
-  const latest = useRef(state);
+  // The store reads and writes the lane (`createDrawingsStore`): every change is made on what it holds now, so a second tab's drawings are not erased.
+  const [store] = useState(() => createDrawingsStore(window.localStorage, key, legacyKeyOf(key)));
+  const [state, setState] = useState<Snapshot>(() => ({ ...store.latest(), history: emptyHistory() }));
+  const history = useRef(state.history);
   const [on, setOnState] = useState(false);
   const [tool, setToolState] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -55,49 +57,40 @@ export function useDrawings(key: string): Drawings {
   const [keep, setKeep] = useState(false);
   const nudge = useRef<((points: Anchor[]) => Anchor[]) | null>(null);
 
-  // Every change is made on what the store holds now, not on this tab's copy: the same lane open in a second tab adds its own drawings, and writing back
-  // the whole list would erase them. A store that cannot be read (private mode) keeps this tab's copy.
-  const fresh = useCallback((): DrawingsState => {
-    let stored: string | null = null;
-    try {
-      stored = window.localStorage.getItem(key);
-    } catch {
-      // unreadable: this tab's copy is all there is
-    }
-    return stored === null ? latest.current : readDrawings(window.localStorage, key);
-  }, [key]);
-  const publish = useCallback((next: Snapshot) => {
-    latest.current = next;
-    setState(next);
-    writeDrawings(window.localStorage, key, next);
-  }, [key]);
+  const publish = useCallback((next: DrawingsState, nextHistory: History) => {
+    store.save(next);
+    history.current = nextHistory;
+    setState({ ...next, history: nextHistory });
+  }, [store]);
   const commit = useCallback((change: (items: Drawing[]) => Drawing[]) => {
-    const base = fresh();
+    const base = store.fresh();
     const items = change(base.items);
-    if (items !== base.items) publish({ items, shown: base.shown, history: record(latest.current.history, base.items) });
-  }, [fresh, publish]);
-  // The other tab's change arrives as a `storage` event (it is not sent to the tab that wrote it).
+    if (items !== base.items) publish({ items, shown: base.shown }, record(history.current, { before: base.items, after: items }));
+  }, [publish, store]);
+  // The other tab's change arrives as a `storage` event (it is not sent to the tab that wrote it). The undo history stays as it is: its entries are carried by drawing id.
   useEffect(() => {
     const onStorage = (event: StorageEvent) => {
       if (event.storageArea !== window.localStorage || event.key !== key) return;
-      const next = { ...readDrawings(window.localStorage, key), history: latest.current.history };
-      latest.current = next;
-      setState(next);
+      setState({ ...store.adopt(), history: history.current });
     };
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
-  }, [key]);
+  }, [key, store]);
 
-  const setShown = useCallback((shown: boolean) => publish({ ...latest.current, ...fresh(), shown, history: latest.current.history }), [fresh, publish]);
+  // Hiding the drawings leaves nothing selected: a style bar over a drawing that is not on screen would edit what she cannot see.
+  const setShown = useCallback((shown: boolean) => {
+    publish({ ...store.fresh(), shown }, history.current);
+    if (!shown) setSelectedId(null);
+  }, [publish, store]);
   // Drawing on a hidden layer would draw nothing she can see: Draw brings the drawings back. Draw off leaves Select mode with nothing selected.
   const setOn = useCallback((next: boolean) => {
     setOnState(next);
-    if (next && !latest.current.shown) setShown(true);
+    if (next && !store.latest().shown) setShown(true);
     if (!next) {
       setToolState(null);
       setSelectedId(null);
     }
-  }, [setShown]);
+  }, [setShown, store]);
   const setTool = useCallback((next: string | null) => {
     setToolState(next);
     if (next) setSelectedId(null);
@@ -107,22 +100,24 @@ export function useDrawings(key: string): Drawings {
   const remove = useCallback((id: string) => commit((items) => (items.some((item) => item.id === id) ? removeDrawing(items, id) : items)), [commit]);
   const clear = useCallback(() => commit((items) => (items.length === 0 ? items : [])), [commit]);
   const duplicate = useCallback((id: string) => {
-    const original = fresh().items.find((item) => item.id === id);
+    const original = store.fresh().items.find((item) => item.id === id);
     if (!original) return;
     const copy: Drawing = { ...original, id: newDrawingId(), points: nudge.current?.(original.points) ?? original.points, locked: undefined };
     add(copy);
     setSelectedId(copy.id);
-  }, [add, fresh]);
-  // Undo and redo put a whole earlier list back (a drawing another tab added since is not kept: ponytail, a second tab's undo is its own).
-  const step = useCallback((go: typeof undoStep) => {
-    const base = fresh();
-    const result = go(latest.current.history, base.items);
-    if (result) publish({ items: result.state as Drawing[], shown: base.shown, history: result.history });
-  }, [fresh, publish]);
-  const undo = useCallback(() => step(undoStep), [step]);
-  const redo = useCallback(() => step(redoStep), [step]);
+  }, [add, store]);
+  // Undo takes back this tab's last edit by carrying the drawings it changed (`carry`): a drawing another tab added since stays.
+  const step = useCallback((go: typeof undoStep, back: boolean) => {
+    const result = go(history.current);
+    if (!result) return;
+    const base = store.fresh();
+    const { before, after } = result.change;
+    publish({ items: back ? carry(base.items, after, before) : carry(base.items, before, after), shown: base.shown }, result.history);
+  }, [publish, store]);
+  const undo = useCallback(() => step(undoStep, true), [step]);
+  const redo = useCallback(() => step(redoStep, false), [step]);
 
-  const selected = useMemo(() => state.items.find((item) => item.id === selectedId && !item.hidden) ?? null, [state.items, selectedId]);
+  const selected = useMemo(() => (state.shown ? state.items.find((item) => item.id === selectedId && !item.hidden) ?? null : null), [state.items, state.shown, selectedId]);
   return {
     items: state.items,
     shown: state.shown,

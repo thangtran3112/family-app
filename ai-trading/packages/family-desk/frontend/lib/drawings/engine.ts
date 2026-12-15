@@ -1,4 +1,4 @@
-import type { Anchor, Drawing } from "./model.ts";
+import { MAX_POINTS, type Anchor, type Drawing } from "./model.ts";
 import type { Geometry, HandleSpec, Px } from "./tool.ts";
 
 // The engine's pure parts: what a press picks, which grip it takes, how a drawing moves and where a magnet pulls an anchor. The layer calls these; tests do too.
@@ -66,3 +66,23 @@ export function snapToBar(at: Px, bar: MagnetBar): Anchor | null {
 
 /** Appends a freehand point once the pointer has moved `gap` px from the last one (in px, `at` is the pointer, `last` the last kept point's place). */
 export const farEnough = (last: Px, at: Px, gap = 3): boolean => Math.hypot(at.x - last.x, at.y - last.y) >= gap;
+
+/** Thins a stroke to at most `max` points, evenly, keeping the first and the last: what a path tool keeps (the store holds no more). ponytail: even thinning; Douglas-Peucker would keep corners at a coarse zoom. */
+export function capPoints(points: readonly Anchor[], max = MAX_POINTS): Anchor[] {
+  if (points.length <= max) return [...points];
+  return Array.from({ length: max }, (_, index) => points[Math.round((index * (points.length - 1)) / (max - 1))]!);
+}
+
+/**
+ * Where the style bar's top left goes: centred over the drawing, above it, or below it when there is no room above; always inside the plot (a drawing wholly
+ * above or below the plot, or a plot smaller than the bar, pins it to an edge). `points` are the drawing's points in px.
+ */
+export function barPosition(plot: { width: number; height: number }, size: { width: number; height: number }, points: readonly Px[]): Px {
+  const xs = points.map((point) => point.x);
+  const ys = points.map((point) => point.y);
+  const centre = (Math.min(...xs) + Math.max(...xs)) / 2;
+  const above = Math.min(...ys) - size.height - 12;
+  const wanted = above >= 4 ? above : Math.max(...ys) + 12;
+  const clamp = (value: number, high: number) => Math.max(4, Math.min(high, value));
+  return { x: clamp(centre - size.width / 2, plot.width - size.width - 4), y: clamp(wanted, plot.height - size.height - 4) };
+}

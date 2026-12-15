@@ -382,6 +382,60 @@ test.describe("Practice replay chart: drawings", () => {
     await expect(drawing(page), "the list took the key").toHaveAttribute("aria-pressed", "true");
   });
 
+  test("the style bar stays in the plot, goes with Show drawings off, and takes Escape for itself", async ({ page }) => {
+    const bar = page.getByRole("toolbar", { name: "Drawing style" });
+    await drawing(page).click();
+    await tool(page, "Rectangle");
+    await drag(page, [0.3, 0.88], [0.5, 0.99]); // at the bottom edge of the chart
+    await expect(bar).toBeVisible();
+    const canvas = await area(plot(page));
+    const at = await area(bar);
+    expect(at.y, "inside the plot: not above it").toBeGreaterThanOrEqual(canvas.y);
+    expect(at.y + at.height, "and not on the time axis").toBeLessThanOrEqual(canvas.y + canvas.height * 0.9);
+    expect(at.x).toBeGreaterThanOrEqual(canvas.x);
+    expect(at.x + at.width).toBeLessThanOrEqual(canvas.x + canvas.width);
+
+    // Escape closes a palette and hands focus back; with focus on a button of the bar it lets go of it. Draw stays on both times.
+    await button(page, "Line colour").click();
+    await expect(page.getByRole("group", { name: "Line colour" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("group", { name: "Line colour" })).toHaveCount(0);
+    await expect(button(page, "Line colour")).toBeFocused();
+    await expect(drawing(page)).toHaveAttribute("aria-pressed", "true");
+    await page.keyboard.press("Escape");
+    await expect(button(page, "Line colour")).not.toBeFocused();
+    await expect(drawing(page), "the bar took the key").toHaveAttribute("aria-pressed", "true");
+    await expect(bar).toBeVisible();
+
+    // Show drawings off: the drawings go and so does the bar; showing them again does not bring a selection back.
+    await showDrawings(page).click();
+    await expect(bar).toHaveCount(0);
+    await showDrawings(page).click();
+    await expect(bar).toHaveCount(0);
+    expect(await count(page)).toBe(1);
+  });
+
+  test("Undo takes back this tab's own drawing only: a drawing the other tab added stays", async ({ page, context }) => {
+    await drawing(page).click();
+    await tool(page, "Rectangle");
+    await drag(page, [0.2, 0.3], [0.4, 0.5]);
+    await expect.poll(() => count(page)).toBe(1);
+
+    const other = await context.newPage();
+    await openDesk(other, `/practice/replay?id=${lane.sessionId}`);
+    await expect(other.getByRole("heading", { name: "TSLA", level: 1 })).toBeVisible();
+    await drawing(other).click();
+    await tool(other, "Horizontal line");
+    await click(other, [0.5, 0.8]);
+    await expect.poll(() => count(page)).toBe(2);
+
+    await button(page, "Undo").click();
+    await expect.poll(async () => (await items(page)).map((item) => item.kind)).toEqual(["hline"]);
+    await button(page, "Redo").click();
+    await expect.poll(async () => (await items(page)).map((item) => item.kind).sort()).toEqual(["hline", "rect"]);
+    await other.close();
+  });
+
   test("Draw off keeps the drawings on screen and the chart pans and zooms; in Select mode a drag on empty chart pans too", async ({ page }) => {
     await drawing(page).click();
     await tool(page, "Rectangle");

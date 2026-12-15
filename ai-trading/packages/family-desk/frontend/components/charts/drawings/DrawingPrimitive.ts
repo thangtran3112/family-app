@@ -3,6 +3,7 @@ import { chartPalette } from "@/lib/desk/chartPalette";
 import type { Drawing } from "@/lib/drawings";
 import type { Geometry } from "@/lib/drawings";
 import { createGeometry, paintGeometry } from "./chartGeometry";
+import { toolGuard } from "./tools/guard";
 import { toolOf } from "./tools/registry";
 
 /** What the primitive draws, read when the chart paints. */
@@ -68,9 +69,7 @@ class Renderer implements IPrimitivePaneRenderer {
       const paint = (drawing: Drawing) => {
         const tool = toolOf(drawing.kind);
         if (!tool) return;
-        context.save();
-        tool.paint(g, drawing);
-        context.restore();
+        toolGuard.paint(tool, g, drawing);
       };
       for (const drawing of this.feed.items()) paint(drawing);
       const draft = this.feed.draft();
@@ -83,7 +82,7 @@ class Renderer implements IPrimitivePaneRenderer {
         context.lineWidth = 1.5;
         context.strokeStyle = chartPalette.text;
         context.fillStyle = chartPalette.ground;
-        for (const handle of tool.handles(g, gripped)) {
+        for (const handle of toolGuard.handles(tool, g, gripped)) {
           context.beginPath();
           context.arc(handle.x, handle.y, HANDLE_RADIUS, 0, Math.PI * 2);
           context.fill();

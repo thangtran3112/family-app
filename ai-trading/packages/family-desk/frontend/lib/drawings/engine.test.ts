@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { HANDLE_RADIUS, MAGNET_RADIUS, handleAt, moveBy, pickTop, snapToBar } from "./engine.ts";
-import { HISTORY_DEPTH, emptyHistory, record, redo, undo } from "./history.ts";
+import { HANDLE_RADIUS, MAGNET_RADIUS, barPosition, handleAt, moveBy, pickTop, snapToBar } from "./engine.ts";
+import { HISTORY_DEPTH, carry, emptyHistory, record, redo, undo, type Change } from "./history.ts";
 import { baseStyle, type Anchor, type Drawing } from "./model.ts";
 import type { Geometry, HandleSpec } from "./tool.ts";
 
@@ -59,22 +59,54 @@ test("the magnet pulls to the bar's open, high, low or close within 12 px, and t
 });
 
 test("undo and redo walk the history, a new edit ends the redo line, and 50 steps are kept", () => {
-  let history = emptyHistory<string>();
-  assert.equal(undo(history, "a"), null);
-  assert.equal(redo(history, "a"), null);
-  history = record(history, "a"); // a -> b
-  history = record(history, "b"); // b -> c
-  const back = undo(history, "c")!;
-  assert.equal(back.state, "b");
-  const back2 = undo(back.history, "b")!;
-  assert.equal(back2.state, "a");
-  assert.equal(undo(back2.history, "a"), null);
-  const forward = redo(back2.history, "a")!;
-  assert.equal(forward.state, "b");
-  assert.equal(redo(forward.history, "b")!.state, "c");
-  assert.deepEqual(record(back.history, "b").future, [], "a new edit drops what could be redone");
-  let long = emptyHistory<number>();
-  for (let n = 0; n < HISTORY_DEPTH + 10; n += 1) long = record(long, n);
+  const edit = (name: string): Change => ({ before: [drawing(`${name}0`)], after: [drawing(`${name}1`)] });
+  let history = emptyHistory();
+  assert.equal(undo(history), null);
+  assert.equal(redo(history), null);
+  history = record(record(history, edit("a")), edit("b"));
+  const back = undo(history)!;
+  assert.equal(back.change.after[0]!.id, "b1");
+  const back2 = undo(back.history)!;
+  assert.equal(back2.change.after[0]!.id, "a1");
+  assert.equal(undo(back2.history), null);
+  const forward = redo(back2.history)!;
+  assert.equal(forward.change.after[0]!.id, "a1");
+  assert.equal(redo(forward.history)!.change.after[0]!.id, "b1");
+  assert.deepEqual(record(back.history, edit("c")).future, [], "a new edit drops what could be redone");
+  let long = emptyHistory();
+  for (let n = 0; n < HISTORY_DEPTH + 10; n += 1) long = record(long, edit(`n${n}`));
   assert.equal(long.past.length, HISTORY_DEPTH);
-  assert.equal(long.past[0], 10, "the oldest goes first");
+  assert.equal(long.past[0]!.before[0]!.id, "n100", "the oldest goes first");
+});
+
+test("undo takes back this tab's own edit only: a drawing another tab added stays, and redo puts the edit back", () => {
+  const x = drawing("x");
+  const y = drawing("y"); // added by another tab after x
+  const moved = { ...x, points: [{ t: 9, p: 9 }] };
+  // This tab drew x, then moved it; the other tab drew y; the store now holds x (moved) and y.
+  const draw: Change = { before: [], after: [x] };
+  const move: Change = { before: [x], after: [moved] };
+  const store = [moved, y];
+  const afterUndoMove = carry(store, move.after, move.before);
+  assert.deepEqual(afterUndoMove, [x, y], "the move is taken back, y stays");
+  const afterUndoDraw = carry(afterUndoMove, draw.after, draw.before);
+  assert.deepEqual(afterUndoDraw, [y], "x goes, y stays");
+  assert.deepEqual(carry(afterUndoDraw, draw.before, draw.after), [x, y], "redo puts x back where it was");
+  // Deleting and clearing: the drawings come back, in place, beside what another tab added.
+  const clear: Change = { before: [x, drawing("z")], after: [] };
+  assert.deepEqual(carry([y], clear.after, clear.before).map((d) => d.id), ["x", "z", "y"]);
+  assert.deepEqual(carry([x, drawing("z"), y], clear.before, clear.after).map((d) => d.id), ["y"], "redo of the clear takes only its own drawings");
+  assert.deepEqual(carry([y], [], []), [y], "nothing changed, nothing touched");
+});
+
+test("the style bar sits above the drawing, flips below it with no room, and never leaves the plot", () => {
+  const plot = { width: 400, height: 200 };
+  const size = { width: 100, height: 30 };
+  assert.deepEqual(barPosition(plot, size, [{ x: 100, y: 100 }, { x: 200, y: 120 }]), { x: 100, y: 58 }, "centred, 12 px above");
+  assert.deepEqual(barPosition(plot, size, [{ x: 100, y: 20 }, { x: 200, y: 60 }]), { x: 100, y: 72 }, "no room above: below the lower end");
+  assert.deepEqual(barPosition(plot, size, [{ x: 0, y: 100 }, { x: 10, y: 100 }]), { x: 4, y: 58 }, "kept off the left edge");
+  assert.deepEqual(barPosition(plot, size, [{ x: 390, y: 100 }, { x: 400, y: 100 }]), { x: 296, y: 58 }, "and off the right");
+  assert.deepEqual(barPosition(plot, size, [{ x: 100, y: 500 }, { x: 200, y: 600 }]), { x: 100, y: 166 }, "a drawing wholly below the plot: pinned to its bottom edge");
+  assert.deepEqual(barPosition(plot, size, [{ x: 100, y: -300 }, { x: 200, y: -200 }]), { x: 100, y: 4 }, "wholly above: pinned to its top edge");
+  assert.deepEqual(barPosition({ width: 50, height: 20 }, size, [{ x: 10, y: 10 }]), { x: 4, y: 4 }, "a plot smaller than the bar");
 });
