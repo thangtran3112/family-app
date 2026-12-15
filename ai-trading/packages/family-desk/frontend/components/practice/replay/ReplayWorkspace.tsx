@@ -22,9 +22,9 @@ import { PRACTICE_COPY, practiceText } from "@/lib/desk/freshness";
 import { screenHref, threadPageHref } from "@/lib/replay/practiceTabs";
 import { openRailTab } from "@/lib/desk/rail";
 import { useShellBand } from "@/lib/desk/useViewportBand";
-import { buildChartSeries } from "@/lib/desk/workspace";
+import { buildChartSeries, type IndicatorId } from "@/lib/desk/workspace";
 import { drawingsKey } from "@/lib/drawings";
-import { readChartPrefs, togglePref, writeChartPrefs, type ChartPrefs, type PrefId } from "@/lib/replay/chartPrefs";
+import { readChartPrefs, replayIndicators, togglePref, writeChartPrefs, type ChartPrefs, type PrefId } from "@/lib/replay/chartPrefs";
 import { entrySince, levelRows, markRows, openSide } from "@/lib/replay/marks";
 import { practicePnl } from "@/lib/replay/planView";
 import type { ReplaySession } from "@/lib/replay/schemas";
@@ -43,7 +43,7 @@ import { DrawingControls } from "./DrawingControls";
 import { LevelsList } from "./LevelsList";
 import { MarksList } from "./MarksList";
 import { PracticeControls, type Composer } from "./PracticeControls";
-import { REPLAY_INDICATORS, ReplayChart } from "./ReplayChart";
+import { ReplayChart } from "./ReplayChart";
 import { IndicatorsPanel } from "./IndicatorsPanel";
 import { ReplayHeader } from "./ReplayHeader";
 import { ReplayToast } from "./ReplayToast";
@@ -145,7 +145,9 @@ function ReplayLoaded({ api, session, view }: { api: ReplaySessionApi; session: 
   const { bars: closedBars, forming, indicators } = view;
   const bars = useMemo(() => chartBars({ bars: closedBars, forming }), [closedBars, forming]);
   const server = useMemo(() => serverSeries(bars, indicators, view.interval, forming?.t ?? null), [bars, indicators, view.interval, forming]);
-  const series = useMemo(() => buildChartSeries(bars, REPLAY_INDICATORS, view.interval, "stock", server), [bars, view.interval, server]);
+  // RSI and MACD are the server's rows; SMA 50 and 200, Bollinger, Stochastic and ATR are computed here from these revealed bars, and only while she has them on.
+  const wanted = [...replayIndicators(prefs)].join();
+  const series = useMemo(() => buildChartSeries(bars, new Set(wanted.split(",") as IndicatorId[]), view.interval, "stock", server), [bars, wanted, view.interval, server]);
   const vwap = currentValue(series.overlays.find((overlay) => overlay.id === "vwap")?.values ?? []);
 
   const openComposer = (next: Composer) => {
