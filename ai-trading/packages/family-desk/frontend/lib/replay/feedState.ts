@@ -3,6 +3,7 @@ import type {
   Indicators,
   Market,
   OpenTrade,
+  PracticeOrder,
   ReplayBar,
   ReplayDelta,
   ReplayFeed,
@@ -183,19 +184,41 @@ export function viewFromFeed(feed: ReplayFeed, interval: ReplayInterval): Replay
  */
 export const syncTarget = (view: Pick<ReplayView, "revealedThrough"> | null) => ({ sync: true as const, ...(view === null ? {} : { since: view.revealedThrough }) });
 
+/**
+ * The orders of an advance answer that left "working" since the held list: each one the tape filled or the server cancelled. Compared by id and
+ * status; an order the held list does not have counts as new. The caller reads the book again for each, and says the fills.
+ */
+export function ordersClosedSince(held: readonly PracticeOrder[], incoming: readonly PracticeOrder[]): PracticeOrder[] {
+  const heldStatus = new Map(held.map((order) => [order.id, order.status]));
+  return incoming.filter((order) => order.status !== "working" && heldStatus.get(order.id) !== order.status);
+}
+
 /** Folds one `advance` answer into the view. The playhead only moves forward, even if an answer arrives late. */
 export function applyAdvance(view: ReplayView, delta: ReplayDelta): ReplayView {
   const previous = ms(view.revealedThrough);
   const next = ms(delta.revealed_through);
   if (next < previous) return view;
-  const rows = delta.prints.rows.map(toRow);
-  const sample: PaceSample = { fromMs: previous, toMs: next, count: delta.prints.count, volume: delta.prints.volume };
+  // A sync after a feed or a re-read starts at the lane's stored playhead, which can be older than the feed's T: the answer then carries prints the
+  // view already holds. Rows ascend, so only the prints after the newest one held are new; the count, volume and shown are clipped the same way.
+  // ponytail: a capped answer can carry repeated prints the cap left out, so the count runs high by those; server shown_from is the fix.
+  const held = view.tape.at(-1);
+  const heldMs = held ? ms(held.t) : Number.NEGATIVE_INFINITY;
+  const incoming = delta.prints.rows.map(toRow);
+  const repeated = incoming.filter((row) => ms(row.t) <= heldMs);
+  const rows = incoming.filter((row) => ms(row.t) > heldMs);
+  const prints = {
+    ...delta.prints,
+    count: Math.max(0, delta.prints.count - repeated.length),
+    volume: Math.max(0, delta.prints.volume - repeated.reduce((sum, row) => sum + row.size, 0)),
+    shown: Math.max(0, delta.prints.shown - repeated.length),
+  };
+  const sample: PaceSample = { fromMs: previous, toMs: next, count: prints.count, volume: prints.volume };
   return {
     ...view,
     bars: mergeBars(view.bars, delta.bars),
     forming: unchanged(view.forming, delta.forming),
     tape: rows.length === 0 ? view.tape : [...view.tape, ...rows].slice(-TAPE_CAP),
-    tapeMeta: tapeMetaOf(delta.prints),
+    tapeMeta: tapeMetaOf(prints),
     paceSamples: [...view.paceSamples, sample].filter((item) => item.toMs > next - 60_000),
     signals: mergeSignals(view.signals, delta.signals),
     levels: unchanged(view.levels, delta.levels),

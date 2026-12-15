@@ -5,7 +5,7 @@ import { DeskApiError, READ_TIMEOUT_MS } from "../api/client.ts";
 import { backoffMs } from "../desk/backoff.ts";
 import { advanceReplay, cancelOrder, loadReplayFeed, loadReplaySession, placeMark, placeOrder, undoMark, type AdvanceTarget, type OrderBody, type TapeParams } from "../desk/replay.ts";
 import { PRACTICE_COPY, practiceText } from "../desk/freshness.ts";
-import { applyAdvance, syncTarget, viewFromFeed, type ReplayView } from "./feedState.ts";
+import { applyAdvance, ordersClosedSince, syncTarget, viewFromFeed, type ReplayView } from "./feedState.ts";
 import { markForAction, noteMark, stopMark, type MarkBuild, type MarkDraft } from "./markInput.ts";
 import type { EntryOrExit } from "./keys.ts";
 import { canUndoLast, lastMark } from "./marks.ts";
@@ -220,18 +220,18 @@ export function useReplaySession(id: number | null): ReplaySessionApi {
         // A follow poll (`quiet`) gives up after the read timeout: a request that hangs must not hold the screen busy for good.
         const delta = await advanceReplay(id, target, tape(), quiet ? { signal: AbortSignal.timeout(READ_TIMEOUT_MS) } : undefined);
         if (!alive.current) return false;
+        // The server fills a resting order when the thread's clock crosses its price, inside this same answer, and says so only in its orders. Compared
+        // with the held list, an order that left "working" is a fill (or a cancel): the book is read again, and a fill is said.
+        const closed = ordersClosedSince(sessionRef.current?.orders ?? [], delta.orders);
         setView((current) => (current ? applyAdvance(current, delta) : current));
         lastAnswer.current = performance.now();
         setStalled(false);
         setError(null);
-        if (delta.fills?.length) {
-          // The tape filled working orders inside this advance: the entry marks, the orders' new state and the book behind them.
-          const filled = delta.fills.map((fill) => fill.price).filter((price): price is number => price !== null);
-          say("info", practiceText("orderFilled", { price: filled.map((price) => price.toFixed(2)).join(" · ") }));
-          setSession((current) => (current ? { ...current, marks: [...current.marks, ...delta.fills!.filter((fill) => !current.marks.some((mark) => mark.id === fill.id))], orders: delta.orders, open_trade: delta.open_trade } : current));
-          await refreshBook();
-        } else if (delta.orders.length > 0) {
-          setSession((current) => (current ? { ...current, orders: delta.orders } : current));
+        if (delta.orders.length > 0) setSession((current) => (current ? { ...current, orders: delta.orders } : current));
+        if (closed.length > 0) {
+          const prices = closed.flatMap((order) => (order.status === "filled" && order.fill_price !== null ? [order.fill_price.toFixed(2)] : []));
+          if (prices.length > 0) say("info", practiceText("orderFilled", { price: prices.join(" · ") }));
+          await refreshBook(); // the entry marks, the journal and the thread's balance that the fill moved
         }
         return true;
       } catch (failure) {
@@ -412,17 +412,17 @@ export function useReplaySession(id: number | null): ReplaySessionApi {
           lastAnswer.current = performance.now();
           setStalled(false);
           setError(null);
-          setView((current) => {
-            const fresh = viewFromFeed(feed, nextInterval);
-            // Never let a re-read move the playhead back.
-            return current && ms(current.revealedThrough) > ms(fresh.revealedThrough) ? current : fresh;
-          });
+          const fresh = viewFromFeed(feed, nextInterval);
+          // A feed reads the thread at T but leaves this lane's playhead where it was, so its `behindClock` is true on every running clock. That is not
+          // a fact about the lane: the view holds `behindClock` false until the sync queued in this same task answers. Never let a re-read move the playhead back.
+          setView((current) => (current && ms(current.revealedThrough) > ms(fresh.revealedThrough) ? current : { ...fresh, behindClock: false }));
+          await advance(syncTarget(fresh), true);
         } catch {
           if (alive.current) setError(PRACTICE_COPY.advanceError);
         }
       });
     },
-    [id, exec, tape],
+    [id, exec, tape, advance],
   );
   const setFilter = useCallback((next: SizeFilterId) => reread(intervalRef.current, next), [reread]);
   const setInterval = useCallback((next: ReplayInterval) => reread(next, filterRef.current), [reread]);

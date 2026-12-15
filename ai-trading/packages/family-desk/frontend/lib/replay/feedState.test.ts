@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { applyAdvance, chartBars, isQuietTape, mergeBars, paceOf, syncTarget, TAPE_CAP, viewClock, viewFromFeed } from "./feedState.ts";
+import { applyAdvance, chartBars, isQuietTape, mergeBars, ordersClosedSince, paceOf, syncTarget, TAPE_CAP, viewClock, viewFromFeed } from "./feedState.ts";
 import { delta, feed, overnightDelta, overnightFeed } from "./fixtures.ts";
-import { ReplayDeltaSchema, ReplayFeedSchema } from "./schemas.ts";
+import { OrderSchema, ReplayDeltaSchema, ReplayFeedSchema } from "./schemas.ts";
 
 const base = () => viewFromFeed(ReplayFeedSchema.parse({ ...feed, bars: [], prints: { ...feed.prints, rows: [] }, signals: [] }), "5m");
 const next = (overrides: Record<string, unknown>) => ReplayDeltaSchema.parse({ ...delta, ...overrides });
@@ -218,4 +218,47 @@ test("indicator rows merge by bar open: a later answer replaces the forming bar'
   assert.equal(without.indicators, second.indicators, "an answer without indicators leaves the table as it was");
   const switched = viewFromFeed(ReplayFeedSchema.parse({ ...overnightFeed, interval: "15m", indicators: { ...overnightFeed.indicators, interval: "15m", rows: [overnightFeed.indicators.rows[1]] } }), "15m");
   assert.equal(switched.indicators?.rows.length, 1, "a new feed (an interval switch) starts the table again");
+});
+
+// ---- a sync after a feed, and a resting order's fill (F1, F2) ----------------------------------------------------------
+
+test("a sync after a feed adds only the prints after the newest one the feed holds, and clips the count to match (F2)", () => {
+  const print = (time: string, price: number, size: number) => [`2026-04-07T${time}Z`, price, size, 1] as const;
+  // The feed holds the prints up to T = 14:07:12; the lane's stored playhead is older, so the sync re-sends 11 and 12 (the audit's rows).
+  const held = viewFromFeed(
+    ReplayFeedSchema.parse({ ...feed, revealed_through: "2026-04-07T14:07:12Z", prints: { ...feed.prints, rows: [print("14:07:10", 188, 100), print("14:07:11", 188.1, 100), print("14:07:12", 188.2, 100)], count: 3, volume: 300, shown: 3, pace: null } }),
+    "5m",
+  );
+  const synced = applyAdvance(
+    held,
+    ReplayDeltaSchema.parse({
+      ...delta,
+      revealed_through: "2026-04-07T14:07:13Z",
+      prints: { feed: "sip", rows: [print("14:07:11", 188.1, 100), print("14:07:12", 188.2, 100), print("14:07:12.9", 188.3, 100)], count: 3, volume: 300, shown: 3, big_print_usd: 200000, pace: null },
+    }),
+  );
+  assert.deepEqual(synced.tape.map((row) => row.t.slice(11)), ["14:07:10Z", "14:07:11Z", "14:07:12Z", "14:07:12.9Z"], "the tape holds each print once");
+  assert.deepEqual([synced.tapeMeta?.count, synced.tapeMeta?.volume, synced.tapeMeta?.shown], [1, 100, 1], "the count, volume and shown carry only the new print");
+  assert.equal(synced.paceSamples.at(-1)?.count, 1);
+});
+
+test("a sync with no overlap keeps its counts as the server sent them", () => {
+  const view = applyAdvance(base(), next({ revealed_through: "2026-04-07T14:07:13Z" }));
+  assert.equal(view.tapeMeta?.count, delta.prints.count);
+  assert.equal(view.tapeMeta?.volume, delta.prints.volume);
+});
+
+test("an order that left working since the held list is a fill or a cancel, compared by id and status (F1)", () => {
+  const order = (overrides: Record<string, unknown>) =>
+    OrderSchema.parse({ id: 1, side: "sell", type: "limit", shares: 100, limit_price: 52, stop_price: null, status: "working", placed_at: "2026-04-07T14:00:00Z", triggered_at: null, closed_at: null, fill_price: null, mark_id: null, reason: null, ...overrides });
+  const held = [order({ id: 1 }), order({ id: 2 }), order({ id: 3, status: "filled", fill_price: 49 })];
+  const incoming = [
+    order({ id: 1, status: "filled", fill_price: 52, mark_id: 9, closed_at: "2026-04-07T14:08:00Z" }),
+    order({ id: 2 }),
+    order({ id: 3, status: "filled", fill_price: 49 }),
+    order({ id: 4, side: "buy", status: "cancelled", reason: "Day order lapsed" }),
+  ];
+  assert.deepEqual(ordersClosedSince(held, incoming).map((item) => [item.id, item.status]), [[1, "filled"], [4, "cancelled"]]);
+  assert.deepEqual(ordersClosedSince(held, [order({ id: 2 })]), [], "a working order that stays working is no change");
+  assert.deepEqual(ordersClosedSince([], []), []);
 });
