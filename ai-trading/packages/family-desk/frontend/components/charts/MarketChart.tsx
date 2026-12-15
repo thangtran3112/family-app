@@ -27,6 +27,7 @@ import {
   drawnTagYs,
   crosshairPoint,
   followsNewest,
+  parkedEdge,
   sourceTimeLabel,
   replayTickLabel,
   currentValue,
@@ -366,6 +367,8 @@ export function MarketChart({
   const crosshairCallback = useRef(onCrosshair);
   const fitKey = useRef<string | null>(null);
   const lastIndex = useRef(-1);
+  // The range the view waited at before the open, while it did (`parkedEdge`).
+  const waited = useRef<{ from: number; to: number } | null>(null);
   const rightOffset = useRef<number | null>(null);
   const tickFormat = useRef<TickFormat | null>(null);
   const priceTickFormat = useRef<((prices: readonly number[]) => string[]) | null>(null);
@@ -533,6 +536,7 @@ export function MarketChart({
       cullRuns.current = () => {};
       fitKey.current = null;
       lastIndex.current = -1;
+      waited.current = null;
       rightOffset.current = null;
       paneSignature.current = "";
       overlayMap.clear();
@@ -658,6 +662,10 @@ export function MarketChart({
         timeScale: {
           timeVisible: interval !== "1d" && interval !== "1w",
           tickMarkFormatter: formatTick,
+          // The library moves a view that has the newest bar on screen on by one slot for each new time point (`shiftVisibleRangeOnNewBar`, on by default), and it does
+          // so while the series are fed, before this function reads the view: a followed chart goes to its newest bar itself (below), and a view she moved must
+          // stay where she put it, not slide under her one bar at a time.
+          shiftVisibleRangeOnNewBar: !follow,
           ...rightOffsetOption(rightOffset.current, wantedOffset),
         },
         localization: {
@@ -890,7 +898,7 @@ export function MarketChart({
         fitKey.current = key;
       } else if (keepRange) {
         currentChart.timeScale().setVisibleLogicalRange(keepRange);
-      } else if (followsNewest(follow, visible, lastIndex.current, waiting, FOLLOW_RIGHT_PAD)) {
+      } else if (followsNewest(follow, visible, parkedEdge(waited.current, lastIndex.current, FOLLOW_RIGHT_PAD), waiting)) {
         // The view keeps its zoom and the newest bar goes back to its place at once, as a load puts it. `scrollToRealTime` is a 400 ms animation on the
         // library's own frame clock; under a held clock (every e2e page runs on a fixed one) it stopped part-way, with the right offset at 66 to 79 slots
         // instead of 10, and the newest bars sat bunched to the left of a blank plot with the ticks behind them (D-195). Still before the open the
@@ -898,6 +906,7 @@ export function MarketChart({
         currentChart.timeScale().scrollToPosition(FOLLOW_RIGHT_PAD, false);
       }
       lastIndex.current = count - 1;
+      waited.current = follow ? waiting : null;
 
       // The older runs that lie outside the view are hidden, so a new bar rebuilds the drawing items of the runs in view and not of all 6,000 bars (D-217).
       cullRuns.current = () => cullTo(currentChart.timeScale().getVisibleLogicalRange());

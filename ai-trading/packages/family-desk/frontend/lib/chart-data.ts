@@ -459,15 +459,23 @@ export function pinnedRange(count: number, anchor: number, span: number, lookbac
 
 /**
  * Does an update move a followed chart to its newest bar? Not before the open (`waiting`, D-186), and not once she has moved the view: it is
- * parked at the newest bar only while its right edge is where the follow put it, `rightPad` slots past the newest bar the chart had (within a bar
- * and a half; `visible` is the view before the update). A drag, a wheel or a pinch moves that edge, and the view is hers from then on: the next
- * bar must not undo her zoom or her scroll, whether she went back to read the past or zoomed about the cursor to look at one stretch (the old
- * test, "no more than a bar and a half behind", also held for every zoom and every scroll toward the blank, so each new bar snapped them back).
- * Parked, it goes with the newest bar from the first session bar on, whatever the data came from (the clock's Play, a Pause in another window,
- * the clock route: D-195).
+ * parked only while its right edge is where the follow put it (`parkedTo`, within half a bar; `visible` is the view before the update). A drag, a
+ * wheel or a pinch moves that edge, and the view is hers from then on: the next bar must not undo her zoom or her scroll, whether she went back to
+ * read the past or zoomed about the cursor to look at one stretch (the old test, "no more than a bar and a half behind the newest bar", also held for
+ * every zoom and every scroll toward the blank, so each new bar snapped them back). Parked, it goes with the newest bar from the first session bar
+ * on, whatever the data came from (the clock's Play, a Pause in another window, the clock route: D-195).
  */
-export function followsNewest(follow: boolean, visible: LogicalRange | null, lastIndex: number, waiting: LogicalRange | null, rightPad: number): boolean {
-  return follow && waiting === null && (visible === null || Math.abs(visible.to - (lastIndex + rightPad)) <= 1.5);
+export function followsNewest(follow: boolean, visible: LogicalRange | null, parkedTo: number, waiting: LogicalRange | null): boolean {
+  return follow && waiting === null && (visible === null || Math.abs(visible.to - parkedTo) <= 0.5);
+}
+
+/**
+ * Where the right edge of a followed chart's view was put by the last update: the right edge of the range it waited at before the open (that
+ * range is `firstDraw + 9` slots wide whatever the lookback, so with fewer pre-open bars than that its edge is not `newest + pad`), else `pad`
+ * slots past the newest bar it had (`scrollToPosition(pad)`, and the first draw).
+ */
+export function parkedEdge(waited: LogicalRange | null, lastIndex: number, rightPad: number): number {
+  return waited === null ? lastIndex + rightPad : waited.to;
 }
 
 /**
