@@ -627,7 +627,7 @@ def control_thread_clock(
     Forward only (422 on a `to` already past; a `to` equal to the clock changes nothing) and no later than `horizon`
     (422). Every position and working order is kept: orders fill as the clock crosses them, splits restate holdings, and
     each position is valued at the new time. A running clock stops at the horizon with `pause`."""
-    _call(
+    return _call(
         clock_mod.control,
         db,
         user.id,
@@ -638,7 +638,6 @@ def control_thread_clock(
         to=body.to,
         step=body.step,
     )
-    return _call(clock_mod.read, db, user.id, thread_id, services)
 
 
 # -- swing threads (02p): holds and weeks -----------------------------------------------------------------------

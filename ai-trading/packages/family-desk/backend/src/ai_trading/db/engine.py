@@ -9,6 +9,8 @@ from sqlalchemy import create_engine
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
+from ai_trading.db import lockwatch
+
 
 def make_engine(url: str, *, lock_timeout_ms: int | None = None, idle_in_transaction_ms: int | None = None) -> Engine:
     """`lock_timeout_ms`: a statement that waits this long for a row lock fails (`LockNotAvailable`) instead of holding
@@ -20,7 +22,10 @@ def make_engine(url: str, *, lock_timeout_ms: int | None = None, idle_in_transac
         options.append(f"-c lock_timeout={lock_timeout_ms}")
     if idle_in_transaction_ms is not None:
         options.append(f"-c idle_in_transaction_session_timeout={idle_in_transaction_ms}")
-    return create_engine(url, connect_args={"options": " ".join(options)} if options else {})
+    engine = create_engine(url, connect_args={"options": " ".join(options)} if options else {})
+    if lock_timeout_ms is not None:  # the API's engine: name a route that holds a thread's row lock too long
+        lockwatch.watch(engine)
+    return engine
 
 
 def make_session_factory(engine: Engine) -> sessionmaker[Session]:
