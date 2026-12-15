@@ -1,7 +1,8 @@
 import type { Locator, Page } from "@playwright/test";
 import { stepBar } from "./clock-helpers";
-import { expect, prepareDesk, test } from "./helpers";
-import { startLane } from "./lane-helpers";
+import { expect, openDesk, prepareDesk, test } from "./helpers";
+import { clockByApi, playByApi, replayRail } from "./hub-helpers";
+import { openTicket, startLane } from "./lane-helpers";
 
 // Her own lines on the replay chart: a Draw toggle, a tool strip (Trend line, Horizontal line, Rectangle, Erase, Clear all) and a Show drawings toggle. A drawing is
 // a sketch anchored in (time, price) and kept in this browser by lane and name. The stub day is TSLA on Fri 2026-09-25 from 09:30 ET, at one-minute bars.
@@ -9,6 +10,7 @@ import { startLane } from "./lane-helpers";
 const drawing = (page: Page) => page.getByRole("button", { name: "Draw", exact: true });
 const showDrawings = (page: Page) => page.getByRole("button", { name: "Show drawings" });
 const tool = (page: Page, name: string) => page.getByRole("radio", { name });
+const fullScreen = (page: Page) => page.getByRole("button", { name: "Full screen" });
 const plot = (page: Page) => page.locator("section[aria-label='TSLA 1m market chart'] canvas").first();
 
 /** How many pixels of the chart's canvases are the drawings' grey (the muted colour; the grid is darker, candles and lines are coloured; an anti-aliased edge keeps the colour and loses alpha). It moves when a line is drawn or hidden. */
@@ -43,6 +45,17 @@ const settle = async (page: Page) => {
   await page.mouse.move(2, 2);
   await page.waitForTimeout(250);
 };
+/** How much of the chart's grey the drawings are: the grey with them shown, less the grey with them hidden (the chart itself is the same in both). Leaves them shown. */
+const ink = async (page: Page) => {
+  await settle(page);
+  const shown = await grey(page);
+  await showDrawings(page).click();
+  await settle(page);
+  const hidden = await grey(page);
+  await showDrawings(page).click();
+  await expect(showDrawings(page)).toHaveAttribute("aria-pressed", "true");
+  return shown - hidden;
+};
 const area = async (locator: Locator) => (await locator.boundingBox())!;
 
 async function drag(page: Page, from: [number, number], to: [number, number]) {
@@ -58,9 +71,10 @@ async function click(page: Page, at: [number, number]) {
 }
 
 test.describe("Practice replay chart: drawings", () => {
+  let lane: { threadId: number; sessionId: number };
   test.beforeEach(async ({ context, page }) => {
     await prepareDesk(context);
-    await startLane(page, context);
+    lane = await startLane(page, context);
     await stepBar(page, 4);
     await settle(page);
   });
@@ -169,6 +183,7 @@ test.describe("Practice replay chart: drawings", () => {
     await page.getByRole("button", { name: "Clear all" }).click();
     await expect.poll(() => count(page)).toBe(0);
     await expect(page.getByRole("button", { name: "Clear all" })).toBeDisabled();
+    await expect(drawing(page), "Clear all turns itself off: focus goes to the Draw toggle, not the page").toBeFocused();
     await settle(page);
 
     // Escape leaves Draw (and with it the strip); it is the one key.
@@ -188,5 +203,89 @@ test.describe("Practice replay chart: drawings", () => {
     expect(await readout(), "a drawing adds no text to the chart").toBe(text);
     const json = JSON.stringify(await stored(page));
     expect(json).not.toMatch(/\d{4}-\d{2}-\d{2}|\d{1,2}:\d{2}|AM|PM/);
+  });
+
+  // Escape keeps its documented work on this screen: it leaves full screen and closes the stop and note forms. Draw does not take the key from them.
+  test("Escape with Draw on leaves full screen, and leaves Draw with it", async ({ page }) => {
+    await drawing(page).click();
+    await fullScreen(page).click();
+    await expect(fullScreen(page)).toHaveAttribute("aria-pressed", "true");
+    await page.keyboard.press("Escape");
+    await expect(fullScreen(page)).toHaveAttribute("aria-pressed", "false");
+    await expect(drawing(page)).toHaveAttribute("aria-pressed", "false");
+  });
+
+  test("Escape in the stop form closes the form and leaves Draw on", async ({ page, context }) => {
+    await openTicket(page, context);
+    const practice = await replayRail(page, "Practice");
+    await practice.getByLabel("Quantity").fill("5");
+    await practice.getByRole("button", { name: "Buy", exact: true }).click();
+    await expect(practice.getByText(/^Long · 5 shares/)).toBeVisible();
+    await drawing(page).click();
+    await expect(drawing(page)).toHaveAttribute("aria-pressed", "true");
+    await practice.getByRole("button", { name: "Set stop" }).click();
+    const form = practice.getByRole("form", { name: "Stop loss" });
+    await expect(form.getByRole("textbox", { name: "Stop loss" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(form).toHaveCount(0);
+    await expect(drawing(page), "the form took the key").toHaveAttribute("aria-pressed", "true");
+  });
+
+  test("the same lane in two tabs keeps both tabs' drawings, and each tab sees the other's", async ({ page, context }) => {
+    await drawing(page).click();
+    await tool(page, "Rectangle").click();
+    await drag(page, [0.2, 0.3], [0.4, 0.5]);
+    await expect.poll(() => count(page)).toBe(1);
+
+    const other = await context.newPage();
+    await openDesk(other, `/practice/replay?id=${lane.sessionId}`);
+    await expect(other.getByRole("heading", { name: "TSLA", level: 1 })).toBeVisible();
+    await expect(showDrawings(other)).toBeEnabled(); // the second tab read the first one's drawing
+    await drawing(other).click();
+    await tool(other, "Horizontal line").click();
+    await click(other, [0.5, 0.8]);
+    await expect.poll(() => count(other)).toBe(2);
+
+    // The first tab draws again without having been reloaded: its list is brought up to date, not written over the second tab's.
+    await tool(page, "Trend line").click();
+    await drag(page, [0.5, 0.3], [0.8, 0.4]);
+    await expect.poll(() => count(page)).toBe(3);
+    expect((await stored(page)).items.map((item: { kind: string }) => item.kind).sort()).toEqual(["hline", "rect", "trend"]);
+    await other.close();
+  });
+
+  test("a chart-type switch and new bars with the clock running keep the drawings on the chart, where they were anchored", async ({ page, context }) => {
+    await drawing(page).click();
+    await drag(page, [0.2, 0.3], [0.5, 0.5]);
+    await tool(page, "Horizontal line").click();
+    await click(page, [0.4, 0.75]);
+    await expect.poll(() => count(page)).toBe(2);
+    await drawing(page).click();
+    const anchors = (await stored(page)).items;
+    expect(await ink(page)).toBeGreaterThan(100);
+
+    // The price series is replaced by a line series: the drawings follow it.
+    await page.getByRole("button", { name: "Chart", exact: true }).click();
+    await page.getByRole("dialog", { name: "Chart settings" }).getByRole("radio", { name: "Line" }).check();
+    await page.getByRole("button", { name: "Chart", exact: true }).click();
+    await expect(page.getByRole("dialog", { name: "Chart settings" })).toHaveCount(0);
+    await expect.poll(() => ink(page)).toBeGreaterThan(100);
+    expect((await stored(page)).items, "a series swap does not touch the drawings").toEqual(anchors);
+
+    // New bars arrive while the thread's clock runs (the chart follows the newest bar and the drawn bars move left).
+    const readout = page.getByTestId("thread-clock-time");
+    const before = (await readout.textContent()) ?? "";
+    await playByApi(context, lane.threadId, 10);
+    await expect(readout).not.toHaveText(before, { timeout: 15_000 });
+    await page.waitForTimeout(9000); // at 10x a one-minute bar closes about every six seconds
+    await clockByApi(context, lane.threadId, { running: false });
+    await expect.poll(() => ink(page)).toBeGreaterThan(100);
+    expect((await stored(page)).items, "a new bar does not move an anchor").toEqual(anchors);
+
+    // And back to candles: still there.
+    await page.getByRole("button", { name: "Chart", exact: true }).click();
+    await page.getByRole("dialog", { name: "Chart settings" }).getByRole("radio", { name: "Candles" }).check();
+    await page.getByRole("button", { name: "Chart", exact: true }).click();
+    await expect.poll(() => ink(page)).toBeGreaterThan(100);
   });
 });

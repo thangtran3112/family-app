@@ -148,10 +148,10 @@ export function DrawingLayer({ host, bars, drawings }: { host: DrawingHost | nul
         if (event.cancelable) event.preventDefault();
       }
     };
-    // Escape leaves Draw (and gives the key to an open dialog first, as the chart's popover does).
+    // Escape leaves Draw, and only that: it is not swallowed. Listening in the bubble phase after the screen's own handlers, a form or popover that took the
+    // key (it calls `preventDefault`) keeps it and Draw stays on; a key nobody took leaves full screen and Draw on the same press, as full screen alone does.
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || document.activeElement?.closest('[role="dialog"]')) return;
-      event.stopImmediatePropagation();
+      if (event.key !== "Escape" || event.defaultPrevented || document.activeElement?.closest('[role="dialog"]')) return;
       live.current.setOn(false);
     };
 
@@ -161,7 +161,7 @@ export function DrawingLayer({ host, bars, drawings }: { host: DrawingHost | nul
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
     window.addEventListener("pointercancel", reset);
-    document.addEventListener("keydown", onKey, true);
+    document.addEventListener("keydown", onKey);
     return () => {
       element.removeEventListener("pointerdown", onDown, true);
       element.removeEventListener("mousedown", block, true);
@@ -169,7 +169,7 @@ export function DrawingLayer({ host, bars, drawings }: { host: DrawingHost | nul
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", reset);
-      document.removeEventListener("keydown", onKey, true);
+      document.removeEventListener("keydown", onKey);
       element.style.touchAction = priorTouch;
       reset();
     };
