@@ -140,6 +140,8 @@ export type MarketChartProps = {
   renderPick?: (price: number, close: () => void) => ReactNode;
   /** One legend per indicator pane (same order as `panes`), drawn at the top of its pane wherever the layout puts it. */
   paneLegends?: ReactNode[];
+  /** Told the chart and its price series (the newest run of it) whenever that series is a new one (a first draw, a chart-type change, a run added), and null when the chart goes. For what hangs on the series, such as the replay chart's drawings. */
+  onSeriesReady?: (host: { chart: IChartApi; series: MainSeries } | null) => void;
 };
 
 /** Bars shown on the first draw of a followed chart, and the room right of the newest bar: a marker label is centred on its bar and clipped at the price axis, so it needs about half a label of room. */
@@ -330,6 +332,7 @@ export function MarketChart({
   levelTips = false,
   guardAxis = false,
   renderPick,
+  onSeriesReady,
 }: MarketChartProps) {
   const container = useRef<HTMLDivElement>(null);
   const chart = useRef<IChartApi | null>(null);
@@ -365,6 +368,8 @@ export function MarketChart({
   // Hides the runs of the series that lie outside the view (`ChunkedSeries.cull`); set by the data effect, which knows the bars, and called whenever the view moves.
   const cullRuns = useRef<() => void>(() => {});
   const crosshairCallback = useRef(onCrosshair);
+  const seriesReady = useRef(onSeriesReady);
+  const reportedSeries = useRef<MainSeries | null>(null);
   const fitKey = useRef<string | null>(null);
   const lastIndex = useRef(-1);
   // The range the view waited at before the open, while it did (`parkedEdge`).
@@ -388,6 +393,10 @@ export function MarketChart({
   useEffect(() => {
     crosshairCallback.current = onCrosshair;
   }, [onCrosshair]);
+
+  useEffect(() => {
+    seriesReady.current = onSeriesReady;
+  }, [onSeriesReady]);
 
   useEffect(() => {
     levelsRef.current = levels;
@@ -519,6 +528,8 @@ export function MarketChart({
     return () => {
       cancelled = true;
       resizeWatch?.disconnect();
+      reportedSeries.current = null;
+      seriesReady.current?.(null);
       detachPinch?.();
       detachRelabel?.();
       tickFormat.current = null;
@@ -877,6 +888,10 @@ export function MarketChart({
       if (stacked.current !== stackKey) {
         restack(stack);
         stacked.current = stackKey;
+      }
+      if (reportedSeries.current !== mainRuns.tail) {
+        reportedSeries.current = mainRuns.tail ?? null;
+        seriesReady.current?.(mainRuns.tail ? { chart: currentChart, series: mainRuns.tail } : null);
       }
 
       const placed = markersFed.current;
