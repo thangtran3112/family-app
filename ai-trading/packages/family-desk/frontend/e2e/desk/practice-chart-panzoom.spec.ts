@@ -186,7 +186,8 @@ test("a view dragged back to the newest bar a little short of its place resumes 
     await drawn(page);
   };
 
-  // Drag 100 px toward the blank space and back, but 40 px short: no hand lands within 3 px of the old place. The next bars still follow.
+  // Drag 100 px toward the blank space and back, but 40 px short: no hand lands within 3 px of the old place. The next bars still follow. The resume
+  // window is 50 px whatever the plot's width or the zoom, so the distances are px too and hold at 1180 and 1440.
   await drag(-100);
   await expect(latest, "parked: Latest shows").toBeVisible();
   await expect(latest, "a control, not a shortcut").not.toHaveAttribute("aria-keyshortcuts", /.+/);
@@ -214,6 +215,25 @@ test("a view dragged back to the newest bar a little short of its place resumes 
   await stepBar(page);
   await drawn(page);
   expect(Math.abs((await readCandles(page)).right - home), "the next bar goes with the view").toBeLessThan(0.02);
+
+  // Away and back to within 3 px: following again and the stray is forgotten. A small drag after it is hers, and the next bar leaves it where it is.
+  await drag(-100);
+  await expect(latest, "away: Latest shows").toBeVisible();
+  await drag(100);
+  await expect(latest, "back at the place: following, no Latest").toBeHidden();
+  await drag(30);
+  await expect(latest, "a small drag: parked, Latest shows").toBeVisible();
+  const hers = await readCandles(page);
+  await stepBar(page, 3);
+  await drawn(page);
+  expect(sameView(hers, await readCandles(page)), "the next bar leaves her small drag where it is").toBe(true);
+  await expect(latest, "still parked").toBeVisible();
+
+  // Latest from the keyboard: the button goes, and focus does not fall to the page.
+  await latest.focus();
+  await page.keyboard.press("Enter");
+  await expect(latest, "Enter on Latest resumes the follow").toBeHidden();
+  expect(await page.evaluate(() => document.activeElement === document.body), "focus did not fall to the page").toBe(false);
 });
 
 test("a 5m lane with fewer pre-open bars than its first draw follows the newest bar from the first session bar on", async ({ page, context }) => {

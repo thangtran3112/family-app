@@ -60,6 +60,11 @@
   margin-top: 12px;
 }
 
+/* Focus target for the "Latest" button's keyboard use (tabIndex -1: never a tab stop); the plot is not a control, so it shows no ring. */
+.canvasWrap:focus {
+  outline: none;
+}
+
 .canvas {
   width: 100%;
   height: 100%;

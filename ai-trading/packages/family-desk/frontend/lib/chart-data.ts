@@ -495,22 +495,38 @@ export function followsNewest(
   if (visible === null) return true;
   const slots = visible.to - visible.from + 1;
   if (Math.abs(visible.to - parkedTo) <= (PARKED_TOLERANCE_PX * slots) / Math.max(1, widthPx)) return true;
-  return back !== undefined && back.strayed && inResumeWindow(visible, back.lastIndex, back.rightPad);
+  return back !== undefined && back.strayed && inResumeWindow(visible, back.lastIndex, back.rightPad, widthPx);
+}
+
+/** How many px of blank past the follow pad a returning view may still show and resume: a hand lands 10 to 30 px off, whatever the zoom or the plot's width. */
+export const RESUME_SLACK_PX = 50;
+
+/**
+ * She drags back to the newest bar by hand and lands a few pixels off the old place; no hand lands within 3 px, so the exact rule left the view
+ * parked and the live bar crept one bar a minute to the right edge. A view that still shows more blank than `RESUME_SLACK_PX` has not come
+ * back. The window applies only to a view that had strayed beyond it (`nextStrayed`): a view she moved a bar or two from the follow place,
+ * and never took farther, is hers, as PR 471 settled.
+ */
+function resumeSlackBars(visible: LogicalRange, widthPx: number): number {
+  return ((visible.to - visible.from + 1) * RESUME_SLACK_PX) / Math.max(1, widthPx);
+}
+
+/** The newest bar is whole on screen (its right half-bar is in view) and no more than the pad plus `RESUME_SLACK_PX` of blank lies right of it. */
+export function inResumeWindow(visible: LogicalRange, lastIndex: number, rightPad: number, widthPx: number): boolean {
+  const gap = visible.to - lastIndex;
+  return gap >= 0.5 && gap <= rightPad + resumeSlackBars(visible, widthPx);
 }
 
 /**
- * How many bars past the follow pad a returning view may still be, and resume. She drags back to the newest bar by hand and lands a few pixels
- * off the old place; no hand lands within 3 px, so the exact rule left the view parked and the live bar crept one bar a minute to the right
- * edge. 5 bars is about 45 px at 90 bars on 900 px: a slip of 10 to 30 px resumes, and a view that still shows more blank than that has not
- * come back. It applies only to a view that had strayed beyond it (`inResumeWindow`): a view she moved a bar or two from the follow place, and
- * never took farther, is hers, as PR 471 settled.
+ * The one place the "has strayed" flag changes, when the view is read (a drag, a zoom, a bar): back at the follow place (within `PARKED_TOLERANCE_PX`)
+ * clears it; inside the resume window it stays as it was (a drag of a bar or two from the follow place is hers and must not become a stray); farther
+ * than the slack from the follow place and outside the window sets it. Clearing it on the other paths (a fit, a resume, Latest) is the same
+ * state by construction: the view is at the follow place.
  */
-export const RESUME_SLACK_BARS = 5;
-
-/** The newest bar is whole on screen (its right half-bar is in view) and no more than the pad plus `RESUME_SLACK_BARS` of blank lies right of it. */
-export function inResumeWindow(visible: LogicalRange, lastIndex: number, rightPad: number): boolean {
-  const gap = visible.to - lastIndex;
-  return gap >= 0.5 && gap <= rightPad + RESUME_SLACK_BARS;
+export function nextStrayed(strayed: boolean, visible: LogicalRange, lastIndex: number, rightPad: number, parkedTo: number, widthPx: number): boolean {
+  if (followsNewest(true, visible, parkedTo, null, widthPx)) return false;
+  if (inResumeWindow(visible, lastIndex, rightPad, widthPx)) return strayed;
+  return strayed || Math.abs(visible.to - parkedTo) > resumeSlackBars(visible, widthPx);
 }
 
 /**

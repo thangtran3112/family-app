@@ -27,9 +27,8 @@ import {
   drawnTagYs,
   crosshairPoint,
   followsNewest,
-  inResumeWindow,
+  nextStrayed,
   parkedEdge,
-  RESUME_SLACK_BARS,
   sourceTimeLabel,
   replayTickLabel,
   currentValue,
@@ -380,8 +379,9 @@ export function MarketChart({
   // The range the view waited at before the open, while it did (`parkedEdge`).
   const waited = useRef<{ from: number; to: number } | null>(null);
   const rightOffset = useRef<number | null>(null);
-  // The view has been farther from the newest bar than a hand returns to by feel (`inResumeWindow`): coming back into the window then resumes the follow (F3).
+  // The view has been farther from the newest bar than a hand returns to by feel (`nextStrayed`): coming back into the resume window then resumes the follow (F3).
   const strayed = useRef(false);
+  const canvasWrap = useRef<HTMLDivElement>(null);
   // Where the "Latest" button sits (px from the plot's right and bottom edges, clear of the axes), or null while the view follows the newest bar.
   const [latest, setLatest] = useState<{ right: number; bottom: number } | null>(null);
   // Read where the view is: strayed or not, and whether the button shows. Set by the data effect's chart creation below, which has the chart.
@@ -946,9 +946,9 @@ export function MarketChart({
         const newest = lastIndex.current;
         if (!follow || waited.current !== null || newest < 0 || range === null) return setLatest(null);
         const edge = parkedEdge(null, newest, FOLLOW_RIGHT_PAD, range);
-        // Away from the follow place by more than a slip, and not back inside the window a return is read in: she has strayed (`inResumeWindow`).
-        if (!inResumeWindow(range, newest, FOLLOW_RIGHT_PAD) && Math.abs(range.to - edge) > RESUME_SLACK_BARS) strayed.current = true;
-        if (followsNewest(true, range, edge, null, currentChart.timeScale().width())) return setLatest(null);
+        const width = currentChart.timeScale().width();
+        strayed.current = nextStrayed(strayed.current, range, newest, FOLLOW_RIGHT_PAD, edge, width);
+        if (followsNewest(true, range, edge, null, width)) return setLatest(null);
         const right = currentChart.priceScale("right").width() + LATEST_GAP_PX;
         const bottom = currentChart.timeScale().height() + LATEST_GAP_PX;
         setLatest((was) => (was !== null && was.right === right && was.bottom === bottom ? was : { right, bottom }));
@@ -1025,6 +1025,8 @@ export function MarketChart({
 
   // One click puts the newest bar back at the follow place; the next bar then goes with it.
   const goLatest = () => {
+    // The button goes with this click: a keyboard user's focus would fall to the page, so it moves to the plot first.
+    canvasWrap.current?.focus({ preventScroll: true });
     chart.current?.timeScale().scrollToPosition(FOLLOW_RIGHT_PAD, false);
     strayed.current = false;
     setLatest(null);
@@ -1047,7 +1049,7 @@ export function MarketChart({
         {overlays.map((overlay) => <span key={overlay.id}><i style={{ backgroundColor: overlay.color }} />{overlay.label}</span>)}
         {panes.map((pane) => <span key={pane.id}><strong>{pane.label}</strong> · {pane.series.map(({ label }) => label).join(" · ")}</span>)}
       </div>}
-      <div className={styles.canvasWrap} style={height === "fill" ? { flex: "1 1 0", minHeight: 0 } : { height }}>
+      <div ref={canvasWrap} tabIndex={-1} className={styles.canvasWrap} style={height === "fill" ? { flex: "1 1 0", minHeight: 0 } : { height }}>
         <div ref={container} className={styles.canvas} aria-hidden="true" />
         {paneLegends?.map((node, index) => paneTops[index] === undefined ? null : (
           <div key={panes[index]?.id ?? index} className={styles.paneLegend} style={{ top: paneTops[index] + 4 }}>{node}</div>
