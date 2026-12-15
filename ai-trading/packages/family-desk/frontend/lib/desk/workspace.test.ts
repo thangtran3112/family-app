@@ -15,6 +15,7 @@ import {
   noMarketData,
   legendModel,
   levelsLegend,
+  paneLegendValue,
   priceSummary,
   signalKindLabel,
   toggleIndicator,
@@ -211,4 +212,14 @@ test("a browser-computed indicator is computed once per bars array: turning anot
   const next = buildChartSeries([...long], new Set(["sma50"]), "1d");
   assert.notEqual(next.overlays[0]!.values, first.overlays[0]!.values, "a new bars array is computed again");
   assert.deepEqual(next.overlays[0]!.values, first.overlays[0]!.values);
+});
+
+test("a pane's legend value is the line's value at the crosshair's bar, as the overlays' is; the newest value with no cursor", () => {
+  const rsi = { id: "rsi-line", values: [null, 40, 48.2, 55.05] };
+  const older = crosshairPoint(chartTime(bars.bars[2]!.t), undefined, undefined, { "rsi:rsi-line": { value: 48.2 } });
+  assert.equal(paneLegendValue("rsi", rsi, older), 48.2, "hover on an older bar: that bar's value, not the newest");
+  assert.equal(paneLegendValue("rsi", rsi, null), 55.05, "no cursor: the newest value");
+  const warmUp = crosshairPoint(chartTime(bars.bars[0]!.t), undefined, undefined, {});
+  assert.equal(paneLegendValue("rsi", rsi, warmUp), null, "a bar with no value shows none, as the overlays do and the pane's dot is not painted");
+  assert.equal(paneLegendValue("rsi", undefined, older), null, "a pane without a line shows none");
 });
