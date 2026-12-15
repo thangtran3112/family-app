@@ -24,7 +24,7 @@ type Candles = {
 
 /** The same view: the first candle column in the same place (a slide of a bar moves it, even in a wide view) and nearly all the columns of the smaller list in the other (a new bar can rescale the price axis, and a tiny candle in the lookback then comes or goes). */
 function sameView(a: Candles, b: Candles): boolean {
-  if (a.columns.length === 0 || b.columns.length === 0) return a.columns.length === b.columns.length;
+  if (a.columns.length === 0 || b.columns.length === 0) return false; // no candle read at all (the chart is blank or mid-draw) is no view
   const [small, large] = a.columns.length <= b.columns.length ? [a.columns, b.columns] : [b.columns, a.columns];
   const inLarge = new Set(large);
   return Math.abs(a.columns[0]! - b.columns[0]!) <= 1 && small.filter((x) => inLarge.has(x)).length >= small.length * 0.85;
@@ -62,7 +62,21 @@ async function readCandles(page: Page): Promise<Candles> {
 /** The bars the chart has, from its data table's summary (the table is closed: the count is in the summary). */
 async function sourceBars(page: Page): Promise<number> {
   const summary = (await page.locator("summary", { hasText: "Chart data table" }).first().textContent()) ?? "";
-  return Number(/(\d+) source bars/.exec(summary)?.[1] ?? -1);
+  const count = /(\d+) source bars/.exec(summary)?.[1];
+  if (count === undefined) throw new Error(`the chart data table's summary has no bar count: "${summary}"`);
+  return Number(count);
+}
+
+/** Waits until the canvas has stopped changing (two reads 300 ms apart agree): a new bar has been drawn, or has left the view alone. */
+async function drawn(page: Page): Promise<void> {
+  let last = await readCandles(page);
+  await expect.poll(async () => {
+    await page.waitForTimeout(300);
+    const now = await readCandles(page);
+    const still = now.columns.length > 0 && now.right === last.right && now.columns.join() === last.columns.join();
+    last = now;
+    return still;
+  }, { message: "the chart is drawn", timeout: 10_000 }).toBe(true);
 }
 
 for (const clock of ["paused", "running at 10x"] as const) {
@@ -83,7 +97,7 @@ for (const clock of ["paused", "running at 10x"] as const) {
         const before = await sourceBars(page);
         await expect.poll(() => sourceBars(page), { message: "the running clock reveals a new bar", timeout: 90_000, intervals: [1_000] }).toBeGreaterThan(before);
       }
-      await page.waitForTimeout(500);
+      await drawn(page);
     };
     /** The view must be where it was: the same candle columns in view after the next bar (a zoom changes them too). */
     const staysPut = async (what: string, before: Candles) => {
@@ -92,7 +106,7 @@ for (const clock of ["paused", "running at 10x"] as const) {
       expect(sameView(after, before), `${what}: the next bar leaves the view where it was`).toBe(true);
     };
     const moved = async (message: string, change: (now: Candles) => boolean, then?: Candles) => {
-      await expect.poll(async () => change(await readCandles(page)), { message, timeout: 10_000 }).toBe(true);
+      await expect.poll(async () => { const now = await readCandles(page); return now.columns.length > 0 && change(now); }, { message, timeout: 10_000 }).toBe(true);
       return then ?? (await readCandles(page));
     };
 
@@ -185,13 +199,20 @@ test("a view zoomed in to a few bars at the right edge keeps its newest bar in v
   await expect.poll(async () => (await readCandles(page)).right, { timeout: 20_000 }).toBeGreaterThan(0.8);
 
   // The library keeps two bars on screen, so a view zoomed in that far can hold the newest bar no further than (bars in view - 2) slots from its right edge, not 10:
-  // the view is still parked at the newest bar and goes with it. Zoomed in about the right edge, the newest bar stays on screen with each bar the clock reveals.
+  // the view is still parked at the newest bar and goes with it. Zoomed in about the right edge to 3 to 5 bars, the newest candle sits well inside the plot
+  // (about 0.3 of its width), and stays there with each bar the clock reveals. A view that did not follow keeps its
+  // right edge and the newest bar leaves it one slot at a time: the rightmost candle is then the old edge bar, at the right edge of the plot (0.95).
   await page.mouse.move(plot.x + plot.width - 5, plot.y + plot.height / 3);
-  for (let tick = 0; tick < 40; tick += 1) await page.mouse.wheel(0, -400);
-  await expect.poll(async () => (await readCandles(page)).bars, { message: "zoomed in to a few bars", timeout: 10_000 }).toBeLessThan(6);
+  // 29 notches of the wheel take the 88 slots of the first view to 5.5: the offset the library holds is then 3.55 slots, and the newest candle sits at about 0.3 of the plot.
+  for (let tick = 0; tick < 29; tick += 1) await page.mouse.wheel(0, -400);
+  await page.waitForTimeout(300);
+  await drawn(page);
+  const zoomed = await readCandles(page);
+  expect(zoomed.right, "the newest candle is inside the plot, not at its right edge").toBeLessThan(0.6);
+  expect(zoomed.right).toBeGreaterThan(0.1);
   for (let bar = 1; bar <= 3; bar += 1) {
     await stepBar(page);
-    await page.waitForTimeout(500);
-    expect((await readCandles(page)).right, `bar ${bar}: the newest candle is still in view at the right edge`).toBeGreaterThan(0.8);
+    await drawn(page);
+    expect(Math.abs((await readCandles(page)).right - zoomed.right), `bar ${bar}: the newest candle stays where it was`).toBeLessThan(0.03);
   }
 });

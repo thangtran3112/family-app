@@ -457,16 +457,23 @@ export function pinnedRange(count: number, anchor: number, span: number, lookbac
   return { from, to: from + span };
 }
 
+/** How far (px) a view's right edge may be from where the follow put it and still count as parked: a drag or a wheel notch of a few pixels is a slip of the hand. A distance in bars would be 225 px at two bars on 900 px. */
+export const PARKED_TOLERANCE_PX = 3;
+
 /**
  * Does an update move a followed chart to its newest bar? Not before the open (`waiting`, D-186), and not once she has moved the view: it is
- * parked only while its right edge is where the follow put it (`parkedTo`, within half a bar; `visible` is the view before the update). A drag, a
- * wheel or a pinch moves that edge, and the view is hers from then on: the next bar must not undo her zoom or her scroll, whether she went back to
- * read the past or zoomed about the cursor to look at one stretch (the old test, "no more than a bar and a half behind the newest bar", also held for
- * every zoom and every scroll toward the blank, so each new bar snapped them back). Parked, it goes with the newest bar from the first session bar
+ * parked only while its right edge is where the follow put it (`parkedTo`; `visible` is the view before the update, `widthPx` the plot's width).
+ * The follow sets that edge exactly (`scrollToPosition`), so it is read back exactly: the tolerance is `PARKED_TOLERANCE_PX` in pixels, not in bars.
+ * A drag, a wheel or a pinch moves the edge, and the view is hers from then on: the next bar must not undo her zoom or her scroll, whether she went
+ * back to read the past or zoomed about the cursor to look at one stretch (the old test, "no more than a bar and a half behind the newest bar", also held
+ * for every zoom and every scroll toward the blank, so each new bar snapped them back). Parked, it goes with the newest bar from the first session bar
  * on, whatever the data came from (the clock's Play, a Pause in another window, the clock route: D-195).
  */
-export function followsNewest(follow: boolean, visible: LogicalRange | null, parkedTo: number, waiting: LogicalRange | null): boolean {
-  return follow && waiting === null && (visible === null || Math.abs(visible.to - parkedTo) <= 0.5);
+export function followsNewest(follow: boolean, visible: LogicalRange | null, parkedTo: number, waiting: LogicalRange | null, widthPx: number): boolean {
+  if (!follow || waiting !== null) return false;
+  if (visible === null) return true;
+  const slots = visible.to - visible.from + 1;
+  return Math.abs(visible.to - parkedTo) <= (PARKED_TOLERANCE_PX * slots) / Math.max(1, widthPx);
 }
 
 /**
