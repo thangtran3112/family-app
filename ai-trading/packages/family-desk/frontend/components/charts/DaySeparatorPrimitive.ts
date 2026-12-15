@@ -7,9 +7,11 @@ export type DaySeparatorFeed = {
   bars(): readonly ChartBar[];
   /** Index of the first bar of each new New York day (`dayBoundaries`). */
   at(): readonly number[];
-  /** Told how many separators the last paint drew. */
-  drawn(count: number): void;
+  /** Told what the last paint drew: each separator's bar index and the text of its chip (null when the chip was left out). */
+  drawn(shown: readonly DrawnSeparator[]): void;
 };
+
+export type DrawnSeparator = { index: number; chip: string | null };
 
 type Target = Parameters<IPrimitivePaneRenderer["draw"]>[0];
 
@@ -85,13 +87,13 @@ class Renderer implements IPrimitivePaneRenderer {
     const at = this.feed.at();
     const range = scale?.getVisibleLogicalRange();
     if (!scale || !range || at.length === 0) {
-      this.feed.drawn(0);
+      this.feed.drawn([]);
       return;
     }
     // Only the separators between the edges of the view (one beyond each, so the chip's gap rule can look at the next).
     const first = lowerBound(at, Math.floor(range.from));
     const x = (index: number) => scale.logicalToCoordinate(index as Logical);
-    let drawn = 0;
+    const shown: DrawnSeparator[] = [];
     target.useMediaCoordinateSpace(({ context, mediaSize }) => {
       context.save();
       context.font = CHIP_FONT;
@@ -102,7 +104,8 @@ class Renderer implements IPrimitivePaneRenderer {
         const line = Math.round(left) + 0.5;
         context.fillStyle = LINE;
         context.fillRect(line - 0.5, 0, 1, mediaSize.height);
-        drawn += 1;
+        const entry: DrawnSeparator = { index: at[k]!, chip: null };
+        shown.push(entry);
         const next = at[k + 1] === undefined ? null : x(at[k + 1]!);
         const text = this.owner.label(at[k]!);
         const width = context.measureText(text).width + CHIP_PAD * 2;
@@ -111,9 +114,10 @@ class Renderer implements IPrimitivePaneRenderer {
         context.fillRect(line + 1, CHIP_TOP, width, CHIP_HEIGHT);
         context.fillStyle = CHIP_TEXT;
         context.fillText(text, line + 1 + CHIP_PAD, CHIP_TOP + CHIP_HEIGHT / 2 + 0.5);
+        entry.chip = text;
       }
       context.restore();
     });
-    this.feed.drawn(drawn);
+    this.feed.drawn(shown);
   }
 }

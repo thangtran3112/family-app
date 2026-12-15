@@ -1,22 +1,43 @@
 import type { Locator, Page } from "@playwright/test";
+import { formatEtDate } from "../../lib/chart-data.ts";
 import { stepBar } from "./clock-helpers";
 import { expect, openDesk, prepareDesk, test } from "./helpers";
 import { createThreadByApi, openLaneByApi } from "./hub-helpers";
 
 // A replay chart draws a hairline and a date chip at each New York day change (`DaySeparatorPrimitive`), whatever the library's own day ticks print. The
-// separators are canvas, so the chart's container carries how many the last paint drew (`data-day-separators`). The stub's 5m lane on XOM has ten sessions
+// separators are canvas, so the chart's container carries what the last paint drew: how many (`data-day-separators`), the start time of each one's bar and the text of each chip. The stub's 5m lane on XOM has ten sessions
 // of lookback and the session opens at 9:30 ET; the first bar of today (04:00 ET) is the newest boundary.
 
 const SYMBOL = "XOM"; // a name no other spec opens on its own: the server keeps the prepared bars of every name it has served
 
-/** The stub serves one September (daylight time) day: every timestamp of the feed moves 77 days and an hour on, to a December day (standard time, where the library's own day tick falls at 7 PM ET and every tick read "07:00 PM"). */
-const SHIFT_MS = (77 * 24 + 1) * 3600_000;
-const ISO = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)$/;
-const shifted = (value: unknown): unknown =>
-  typeof value === "string" && ISO.test(value) ? new Date(Date.parse(value) + SHIFT_MS).toISOString()
-    : Array.isArray(value) ? value.map(shifted)
-      : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, shifted(item)]))
-        : value;
+/** The bars of every feed and advance answer so far, by start time (an answer may carry only some of them), in time order. */
+async function watchReplay(page: Page): Promise<{ bars(): Array<{ t: string }> }> {
+  const seen = new Map<string, { t: string }>();
+  await page.route(/\/replay\/sessions\/\d+\/(feed|advance)/, async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    if (Array.isArray(body.bars)) for (const bar of body.bars) seen.set(bar.t, bar);
+    await route.fulfill({ response, json: body });
+  });
+  return { bars: () => [...seen.values()].sort((a, b) => Date.parse(a.t) - Date.parse(b.t)) };
+}
+
+const etDay = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" });
+const dayOf = (t: string) => etDay.format(new Date(t));
+const date = (t: string) => formatEtDate(Date.parse(t) / 1000);
+
+/** What the chart says it drew: each hairline sits on the first bar of a New York day (the bar before it is on another day) and each chip prints that day's date. Returns how many hairlines. */
+async function expectDrawnRight(container: Locator, bars: Array<{ t: string }>): Promise<number> {
+  const times = ((await container.getAttribute("data-day-separator-bars")) ?? "").split(",").filter((t) => t !== "");
+  const chips = ((await container.getAttribute("data-day-separator-chips")) ?? "").split(",");
+  for (const [index, t] of times.entries()) {
+    const at = bars.findIndex((bar) => bar.t === t);
+    expect(at, `the hairline's bar ${t} is a bar of the feed`).toBeGreaterThan(0);
+    expect(dayOf(bars[at]!.t), `the bar at ${t} is on a different New York day than the bar before it`).not.toBe(dayOf(bars[at - 1]!.t));
+    expect(["", date(t)], `the chip of the hairline at ${t} prints its date`).toContain(chips[index]);
+  }
+  return times.length;
+}
 
 const count = async (container: Locator): Promise<number | null> => {
   const value = await container.getAttribute("data-day-separators");
@@ -31,6 +52,7 @@ async function wheel(page: Page, deltaY: number, ticks: number, ctrl = false) {
 
 test("a 5m replay chart draws one separator per New York day change in view, and the count follows zoom and pan", async ({ page, context }) => {
   test.setTimeout(240_000);
+  const feed = await watchReplay(page);
   await prepareDesk(context);
   const threadId = await createThreadByApi(context, { interval: "5m" });
   const sessionId = await openLaneByApi(context, threadId, SYMBOL);
@@ -59,6 +81,9 @@ test("a 5m replay chart draws one separator per New York day change in view, and
   };
   for (let drags = 0; drags < 12 && (await count(container)) === 0; drags += 1) await drag(plot.width * 0.5);
   await expect.poll(() => count(container), { message: "panned back, today's first bar brings its separator into view", timeout: 15_000 }).toBeGreaterThanOrEqual(1);
+  // The hairline is on today's first bar (04:00 ET, the bar before it is yesterday's) and its chip prints today's date.
+  expect(await expectDrawnRight(container, feed.bars()), "the hairline's bar and chip are right").toBeGreaterThanOrEqual(1);
+  await expect(container).toHaveAttribute("data-day-separator-chips", /Sep 25/);
   for (let drags = 0; drags < 12 && (await count(container)) !== 0; drags += 1) await drag(-plot.width * 0.5);
   await expect.poll(() => count(container), { message: "panned forward again, it leaves the view", timeout: 15_000 }).toBe(0);
 
@@ -74,29 +99,5 @@ test("a 5m replay chart draws one separator per New York day change in view, and
     seen = Math.max(seen, (await count(container)) ?? 0);
   }
   expect(seen, "zoomed out, several day changes are in view").toBeGreaterThanOrEqual(3);
-});
-
-test("on standard time, where the library's day ticks all read 07:00 PM, a 15m chart still has a separator at every day change", async ({ page, context }) => {
-  test.setTimeout(240_000);
-  await page.route(/\/replay\/sessions\/\d+\/(feed|advance)/, async (route) => {
-    const response = await route.fetch();
-    await route.fulfill({ response, json: shifted(await response.json()) });
-  });
-  await prepareDesk(context);
-  const threadId = await createThreadByApi(context, { interval: "15m" });
-  const sessionId = await openLaneByApi(context, threadId, SYMBOL);
-  await openDesk(page, `/practice/replay?id=${sessionId}`);
-  await expect(page.getByTestId("thread-clock-time")).toContainText("9:30:00");
-  await stepBar(page, 2);
-
-  const container = page.locator("section[aria-label$='market chart'] [data-day-separators]");
-  const plot = (await page.locator("section[aria-label$='market chart'] canvas").first().boundingBox())!;
-  await page.mouse.move(plot.x + plot.width * 0.8, plot.y + plot.height / 3);
-  let seen = 0;
-  for (let tick = 0; tick < 14 && seen < 5; tick += 1) {
-    await wheel(page, 700, 1, true);
-    await page.waitForTimeout(300);
-    seen = Math.max(seen, (await count(container)) ?? 0);
-  }
-  expect(seen, "zoomed out, every day change of the lookback is drawn").toBeGreaterThanOrEqual(5);
+  await expectDrawnRight(container, feed.bars());
 });

@@ -902,7 +902,7 @@ export function MarketChart({
       }
 
       // The day separators (replay charts, intraday): the boundaries are extended by the bars added since the last pass, and the primitive sits on the newest run
-      // of the price series, moved when that run is a new one. The count it drew last is on the container for the e2e specs (a canvas cannot be queried).
+      // of the price series, moved when that run is a new one. What it drew last is on the container for the e2e specs (a canvas cannot be queried).
       const wantSeparators = follow && !moneyAxis && interval !== "1d" && interval !== "1w";
       const known = days.current.known;
       const boundaries = wantSeparators ? dayBoundaries(bars, known) : null;
@@ -915,15 +915,22 @@ export function MarketChart({
           // the run went first (a chart-type change), and took its primitives with it
         }
         separators.current = null;
-        if (!wantSeparators) container.current?.removeAttribute("data-day-separators");
+        if (!wantSeparators) for (const name of ["data-day-separators", "data-day-separator-bars", "data-day-separator-chips"]) container.current?.removeAttribute(name);
       }
       if (wantSeparators && mainRuns.tail && !separators.current) {
         const primitive = new DaySeparatorPrimitive({
           bars: () => days.current.bars,
           at: () => days.current.known?.at ?? [],
-          drawn: (count) => {
+          drawn: (shown) => {
             const wrap = container.current;
-            if (wrap && wrap.dataset.daySeparators !== String(count)) wrap.dataset.daySeparators = String(count);
+            if (!wrap) return;
+            // For the e2e specs (a canvas cannot be queried): how many, the start time of each one's bar, and the chip text of each (empty where the chip was left out).
+            const attributes = {
+              "data-day-separators": String(shown.length),
+              "data-day-separator-bars": shown.map(({ index }) => days.current.bars[index]?.t ?? "").join(","),
+              "data-day-separator-chips": shown.map(({ chip }) => chip ?? "").join(","),
+            };
+            for (const [name, value] of Object.entries(attributes)) if (wrap.getAttribute(name) !== value) wrap.setAttribute(name, value);
           },
         });
         mainRuns.tail.attachPrimitive(primitive);
