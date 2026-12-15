@@ -457,14 +457,35 @@ export function pinnedRange(count: number, anchor: number, span: number, lookbac
   return { from, to: from + span };
 }
 
+/** How far (px) a view's right edge may be from where the follow put it and still count as parked: a drag or a wheel notch of a few pixels is a slip of the hand. A distance in bars would be 225 px at two bars on 900 px. */
+export const PARKED_TOLERANCE_PX = 3;
+
 /**
- * Does an update move a followed chart to its newest bar? Not before the open (`waiting`, D-186), and not once she has scrolled back: the view
- * is hers when its right edge is more than a bar and a half behind the newest bar the chart had (`visible` is the view before the update).
- * Otherwise it is parked at the newest bar and goes with it, from the first session bar on, whatever the data came from (the clock's Play,
- * a Pause in another window, the clock route: D-195).
+ * Does an update move a followed chart to its newest bar? Not before the open (`waiting`, D-186), and not once she has moved the view: it is
+ * parked only while its right edge is where the follow put it (`parkedTo`; `visible` is the view before the update, `widthPx` the plot's width).
+ * The follow sets that edge exactly (`scrollToPosition`), so it is read back exactly: the tolerance is `PARKED_TOLERANCE_PX` in pixels, not in bars.
+ * A drag, a wheel or a pinch moves the edge, and the view is hers from then on: the next bar must not undo her zoom or her scroll, whether she went
+ * back to read the past or zoomed about the cursor to look at one stretch (the old test, "no more than a bar and a half behind the newest bar", also held
+ * for every zoom and every scroll toward the blank, so each new bar snapped them back). Parked, it goes with the newest bar from the first session bar
+ * on, whatever the data came from (the clock's Play, a Pause in another window, the clock route: D-195).
  */
-export function followsNewest(follow: boolean, visible: LogicalRange | null, lastIndex: number, waiting: LogicalRange | null): boolean {
-  return follow && waiting === null && (visible === null || visible.to >= lastIndex - 1.5);
+export function followsNewest(follow: boolean, visible: LogicalRange | null, parkedTo: number, waiting: LogicalRange | null, widthPx: number): boolean {
+  if (!follow || waiting !== null) return false;
+  if (visible === null) return true;
+  const slots = visible.to - visible.from + 1;
+  return Math.abs(visible.to - parkedTo) <= (PARKED_TOLERANCE_PX * slots) / Math.max(1, widthPx);
+}
+
+/**
+ * Where the right edge of a followed chart's view was put by the last update: the right edge of the range it waited at before the open (that
+ * range is `firstDraw + 9` slots wide whatever the lookback, so with fewer pre-open bars than that its edge is not `newest + pad`), else `pad`
+ * slots past the newest bar it had (`scrollToPosition(pad)`, and the first draw). The library keeps at least two bars on screen, so the offset it
+ * holds is at most the slots in view minus two (`visible.to - visible.from - 1`): a view zoomed in to fewer than `pad + 2` bars is parked at that
+ * offset, and `pad` is not where it can be.
+ */
+export function parkedEdge(waited: LogicalRange | null, lastIndex: number, rightPad: number, visible: LogicalRange | null): number {
+  if (waited !== null) return waited.to;
+  return lastIndex + (visible === null ? rightPad : Math.min(rightPad, visible.to - visible.from - 1));
 }
 
 /**
