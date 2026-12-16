@@ -91,7 +91,7 @@ function IntradayChart({ symbol, view, bars, series, focus, dimmed, prefs, drawi
         panes={series.panes}
         levels={levels}
         levelTips
-        renderPick={order && last !== null ? (price, close) => <ChartOrder symbol={symbol} price={price} last={last} shares={order.shares} tif={order.tif} onPlace={order.place} error={order.error} onClose={close} /> : undefined}
+        renderPick={order && last !== null && !drawings.on ? (price, close) => <ChartOrder symbol={symbol} price={price} last={last} shares={order.shares} tif={order.tif} onPlace={order.place} error={order.error} onClose={close} /> : undefined}
         chartType={prefs.type}
         markers={markers}
         volume={series.volume && prefs.on.volume}

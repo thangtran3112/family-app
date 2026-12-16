@@ -10,7 +10,7 @@
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "test": "node --test \"lib/**/*.test.ts\" static-server.test.mjs",
+    "test": "node --test \"lib/**/*.test.ts\" \"components/**/*.test.ts\" static-server.test.mjs",
     "test:export": "node --test export-layout.test.mjs",
     "test:e2e": "bash ../backend/scripts/e2e.sh",
     "test:e2e:desktop": "bash ../backend/scripts/e2e.sh --browser -- --project=desktop-1440 --project=desktop-1180",
