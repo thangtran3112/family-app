@@ -18,6 +18,7 @@ from fastapi import Depends, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
+from ai_trading.db import lockwatch
 from ai_trading.db.engine import session_scope
 from ai_trading.db.models import User
 
@@ -39,6 +40,8 @@ def get_session(request: Request) -> Iterator[Session]:
     `app.state`. Routes take it through `SessionDep`, which ends it before the response is sent."""
     factory: sessionmaker[Session] = request.app.state.session_factory
     with session_scope(factory) as session:
+        route = request.scope.get("route")
+        session.info[lockwatch.ROUTE_KEY] = f"{request.method} {getattr(route, 'path', request.url.path)}"
         yield session
 
 
