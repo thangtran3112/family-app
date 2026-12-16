@@ -4,12 +4,22 @@ import { expect, openDesk, prepareDesk, test } from "./helpers";
 import { DAY, ET_OFFSET, clockByApi, jumpByApi, playByApi, replayRail } from "./hub-helpers";
 import { openTicket, startLane } from "./lane-helpers";
 
-// Her own lines on the replay chart: a Draw toggle, a tool strip (Trend line, Horizontal line, Rectangle, Erase, Clear all) and a Show drawings toggle. A drawing is
-// a sketch anchored in (time, price) and kept in this browser by lane and name. The stub day is TSLA on Fri 2026-09-25 from 09:30 ET, at one-minute bars.
+// Her own drawings on the replay chart: a Draw toggle and a Show drawings toggle in the chart toolbar, a tool column inside the plot (Select, one button per tool
+// group that opens a flyout, Magnet, Keep drawing), the actions beside Draw (Undo, Redo, Delete selected, Duplicate, Lock, Objects, Clear all) and a style bar over
+// the selected drawing. A drawing is a sketch anchored in (time, price) and kept in this browser by lane and name. The stub day is TSLA on Fri 2026-09-25 from
+// 09:30 ET, at one-minute bars.
 
 const drawing = (page: Page) => page.getByRole("button", { name: "Draw", exact: true });
 const showDrawings = (page: Page) => page.getByRole("button", { name: "Show drawings" });
-const tool = (page: Page, name: string) => page.getByRole("radio", { name });
+const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+const GROUP_OF: Record<string, string> = { "Trend line": "Lines", Ray: "Lines", "Horizontal line": "Lines", "Vertical line": "Lines", Rectangle: "Shapes", Text: "Annotations" };
+/** Picks a tool from its group's flyout (the column is folded behind one button in a small plot). */
+const tool = async (page: Page, name: string) => {
+  const fold = button(page, "Drawing tools");
+  if (await fold.isVisible()) await fold.click();
+  await button(page, GROUP_OF[name]!).click();
+  await page.getByRole("menuitemradio", { name, exact: true }).click();
+};
 const fullScreen = (page: Page) => page.getByRole("button", { name: "Full screen" });
 const CHART = "section[aria-label^='TSLA '][aria-label$='market chart']"; // the chart of any interval: its section is named for it
 const plot = (page: Page) => page.locator(`${CHART} canvas`).first();
@@ -47,6 +57,7 @@ const stored = async (page: Page) => page.evaluate(() => {
   return key === undefined ? null : JSON.parse(localStorage.getItem(key)!);
 });
 const count = async (page: Page) => (await stored(page))?.items.length ?? 0;
+const items = async (page: Page): Promise<Array<{ id: string; kind: string; points: Array<{ t: number; p: number }>; style: Record<string, unknown>; locked?: boolean; hidden?: boolean; text?: string }>> => (await stored(page))?.items ?? [];
 /** At rest: the pointer off the chart, so no crosshair is painted. */
 const settle = async (page: Page) => {
   await page.mouse.move(2, 2);
@@ -94,14 +105,16 @@ test.describe("Practice replay chart: drawings", () => {
     await drawing(page).click();
     await expect(drawing(page)).toHaveAttribute("aria-pressed", "true");
     await expect(page.getByRole("group", { name: "Drawing tools" })).toBeVisible();
-    await expect(tool(page, "Trend line")).toBeChecked();
+    await tool(page, "Trend line");
     await drag(page, [0.2, 0.3], [0.6, 0.55]);
     await expect.poll(() => count(page)).toBe(1);
     await settle(page);
     expect(await grey(page)).toBeGreaterThan(bare + 100);
     const line = (await stored(page)).items[0];
     expect(line.kind).toBe("trend");
-    expect(Object.values({ ...line.a, ...line.b }).every((value) => typeof value === "number")).toBe(true);
+    expect(line.points).toHaveLength(2);
+    expect(line.points.flatMap((point: { t: number; p: number }) => [point.t, point.p]).every((value: unknown) => typeof value === "number")).toBe(true);
+    expect(line.style).toMatchObject({ width: 1, dash: "solid" });
 
     await page.reload();
     await expect(page.getByRole("heading", { name: "TSLA", level: 1 })).toBeVisible();
@@ -128,6 +141,7 @@ test.describe("Practice replay chart: drawings", () => {
     await settle(page);
     const home = await fingerprint(page);
     await drawing(page).click();
+    await tool(page, "Trend line");
     await drag(page, [0.3, 0.5], [0.6, 0.5]);
     await expect.poll(() => count(page)).toBe(1);
     await drawing(page).click(); // Draw off and hide: what is left is the chart alone
@@ -139,7 +153,7 @@ test.describe("Practice replay chart: drawings", () => {
   test("Show drawings hides them without deleting, and Draw brings them back", async ({ page }) => {
     const bare = await grey(page);
     await drawing(page).click();
-    await tool(page, "Horizontal line").click();
+    await tool(page, "Horizontal line");
     await click(page, [0.4, 0.4]);
     await expect.poll(() => count(page)).toBe(1);
     await drawing(page).click();
@@ -163,47 +177,272 @@ test.describe("Practice replay chart: drawings", () => {
     await expect(showDrawings(page)).toHaveAttribute("aria-pressed", "true");
   });
 
-  test("a rectangle, a click-and-click line, Erase and Clear all", async ({ page }) => {
+  test("a rectangle, a click-and-click line, a horizontal line, then Clear all; Escape leaves Draw", async ({ page }) => {
     await drawing(page).click();
-    await tool(page, "Rectangle").click();
+    await tool(page, "Rectangle");
     await drag(page, [0.15, 0.2], [0.35, 0.4]);
-    await tool(page, "Trend line").click();
-    await click(page, [0.45, 0.6]); // the first corner
+    await tool(page, "Trend line");
+    await click(page, [0.45, 0.6]); // the first point
     await click(page, [0.8, 0.7]); // the second
-    await tool(page, "Horizontal line").click();
+    await tool(page, "Horizontal line");
     await click(page, [0.5, 0.85]);
     await expect.poll(() => count(page)).toBe(3);
-    expect((await stored(page)).items.map((item: { kind: string }) => item.kind)).toEqual(["rect", "trend", "hline"]);
+    expect((await items(page)).map((item) => item.kind)).toEqual(["rect", "trend", "hline"]);
 
-    // Erase takes the drawing under the press, and only that one.
-    await tool(page, "Erase").click();
-    await click(page, [0.5, 0.85]);
-    await expect.poll(() => count(page)).toBe(2);
-    await click(page, [0.25, 0.3]); // inside the rectangle
-    await expect.poll(() => count(page)).toBe(1);
-    await click(page, [0.3, 0.95]); // nothing there
-    expect(await count(page)).toBe(1);
-
-    await tool(page, "Rectangle").click();
+    await tool(page, "Rectangle");
     await drag(page, [0.15, 0.2], [0.35, 0.4]);
-    await expect.poll(() => count(page)).toBe(2);
+    await expect.poll(() => count(page)).toBe(4);
     await page.getByRole("button", { name: "Clear all" }).click();
     await expect.poll(() => count(page)).toBe(0);
     await expect(page.getByRole("button", { name: "Clear all" })).toBeDisabled();
     await expect(drawing(page), "Clear all turns itself off: focus goes to the Draw toggle, not the page").toBeFocused();
     await settle(page);
 
-    // Escape leaves Draw (and with it the strip); it is the one key.
+    // Escape leaves Draw (and with it the tool column); it is the one key.
     await page.keyboard.press("Escape");
     await expect(drawing(page)).toHaveAttribute("aria-pressed", "false");
     await expect(page.getByRole("group", { name: "Drawing tools" })).toHaveCount(0);
+  });
+
+  test("a tool stays on after a shape with Keep drawing, Escape cancels a shape half drawn, and a flyout takes Escape without leaving Draw", async ({ page }) => {
+    await drawing(page).click();
+    await button(page, "Lines").click();
+    await expect(page.getByRole("menu", { name: "Lines tools" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("menu", { name: "Lines tools" })).toHaveCount(0);
+    await expect(drawing(page), "the flyout took the key").toHaveAttribute("aria-pressed", "true");
+
+    await button(page, "Keep drawing").click();
+    await tool(page, "Horizontal line");
+    await click(page, [0.4, 0.3]);
+    await click(page, [0.4, 0.6]);
+    await expect.poll(() => count(page)).toBe(2);
+    await button(page, "Keep drawing").click(); // off: one more, and the tool is spent
+    await click(page, [0.4, 0.8]);
+    await expect.poll(() => count(page)).toBe(3);
+    await click(page, [0.4, 0.9]);
+    expect(await count(page), "Select mode: a press on empty chart draws nothing").toBe(3);
+
+    await tool(page, "Trend line");
+    await click(page, [0.6, 0.4]); // the first point
+    await page.keyboard.press("Escape");
+    await expect(drawing(page), "Escape cancelled the shape and kept Draw").toHaveAttribute("aria-pressed", "true");
+    await click(page, [0.7, 0.5]);
+    expect(await count(page), "the cancelled shape's point is gone: this click starts a new one").toBe(3);
+  });
+
+  test("all six tools draw with a real mouse and are stored as points with a style", async ({ page }) => {
+    await drawing(page).click();
+    await tool(page, "Trend line");
+    await drag(page, [0.15, 0.2], [0.35, 0.3]);
+    await tool(page, "Ray");
+    await drag(page, [0.15, 0.4], [0.3, 0.45]);
+    await tool(page, "Horizontal line");
+    await click(page, [0.5, 0.15]);
+    await tool(page, "Vertical line");
+    await click(page, [0.55, 0.5]);
+    await tool(page, "Rectangle");
+    await drag(page, [0.6, 0.25], [0.8, 0.5]);
+    await tool(page, "Text");
+    await click(page, [0.4, 0.8]);
+    const input = page.getByRole("textbox", { name: "Drawing text" });
+    await expect(input).toBeFocused();
+    await input.fill("gap fill");
+    await input.press("Enter");
+    await expect.poll(() => count(page)).toBe(6);
+    const drawn = await items(page);
+    expect(drawn.map((item) => item.kind)).toEqual(["trend", "ray", "hline", "vline", "rect", "text"]);
+    expect(drawn.map((item) => item.points.length)).toEqual([2, 2, 1, 1, 2, 1]);
+    expect(drawn[5]!.text).toBe("gap fill");
+    expect(drawn[4]!.style).toMatchObject({ fillOpacity: 0.12 });
+
+    // Double-click edits the text again; an emptied text deletes the drawing.
+    await button(page, "Select").click();
+    const box = await area(plot(page));
+    await page.mouse.dblclick(box.x + box.width * 0.4 + 10, box.y + box.height * 0.8 + 6);
+    await expect(input).toBeFocused();
+    await input.fill("second");
+    await input.press("Enter");
+    await expect.poll(async () => (await items(page)).find((item) => item.kind === "text")?.text).toBe("second");
+    // Escape in the input drops the change and leaves Draw on.
+    await page.mouse.dblclick(box.x + box.width * 0.4 + 10, box.y + box.height * 0.8 + 6);
+    await input.fill("dropped");
+    await input.press("Escape");
+    await expect(input).toHaveCount(0);
+    await expect(drawing(page)).toHaveAttribute("aria-pressed", "true");
+    expect((await items(page)).find((item) => item.kind === "text")?.text).toBe("second");
+  });
+
+  test("select, move, resize by a grip, restyle, undo and redo", async ({ page }) => {
+    await drawing(page).click();
+    await tool(page, "Trend line");
+    await drag(page, [0.3, 0.3], [0.6, 0.5]);
+    await expect.poll(() => count(page)).toBe(1);
+    const [original] = await items(page);
+    expect(await area(page.getByRole("toolbar", { name: "Drawing style" })), "a new drawing is selected, with its style bar").toBeTruthy();
+
+    // Move: press the middle of the line and carry it.
+    await drag(page, [0.45, 0.4], [0.55, 0.55]);
+    await expect.poll(async () => (await items(page))[0]!.points[0]!.t).not.toBe(original!.points[0]!.t);
+    const moved = (await items(page))[0]!;
+    expect(moved.points[0]!.p).toBeLessThan(original!.points[0]!.p);
+    expect(moved.points[1]!.p).toBeLessThan(original!.points[1]!.p);
+    expect(moved.points[1]!.t - moved.points[0]!.t, "the whole line moved, its length stayed").toBeGreaterThan(0);
+
+    // Resize: take the second end (where the line was drawn, carried by the move) and drag it.
+    const box = await area(plot(page));
+    const end = { x: box.x + box.width * 0.7, y: box.y + box.height * 0.65 };
+    await page.mouse.move(end.x, end.y);
+    await page.mouse.down();
+    await page.mouse.move(end.x + 60, end.y + 40, { steps: 6 });
+    await page.mouse.up();
+    await expect.poll(async () => (await items(page))[0]!.points[1]!.t).not.toBe(moved.points[1]!.t);
+    const resized = (await items(page))[0]!;
+    expect(resized.points[0], "the grip moved its own point only").toEqual(moved.points[0]);
+
+    // Restyle: colour, width and dash, one at a time; extend right.
+    await button(page, "Line colour").click();
+    await button(page, "Line Amber").click();
+    await button(page, "Line width").click();
+    await button(page, "Width 3").click();
+    await button(page, "Line style").click();
+    await button(page, "Dashed").click();
+    await button(page, "Extend right").click();
+    await expect.poll(async () => (await items(page))[0]!.style).toMatchObject({ color: "#FFB020", width: 3, dash: "dashed", extendRight: true });
+
+    // Undo walks back one change at a time; Redo forward again.
+    await button(page, "Undo").click();
+    await expect.poll(async () => (await items(page))[0]!.style).not.toHaveProperty("extendRight", true);
+    await button(page, "Undo").click();
+    await button(page, "Undo").click();
+    await button(page, "Undo").click();
+    await expect.poll(async () => (await items(page))[0]!.style).toMatchObject({ color: "#9B9BA1", width: 1, dash: "solid" });
+    await button(page, "Undo").click();
+    await expect.poll(async () => (await items(page))[0]!.points).toEqual(moved.points);
+    await button(page, "Undo").click();
+    await expect.poll(async () => (await items(page))[0]!.points).toEqual(original!.points);
+    await button(page, "Undo").click();
+    await expect.poll(() => count(page), "the last undo takes the drawing away").toBe(0);
+    await expect(button(page, "Undo")).toBeDisabled();
+    for (let step = 0; step < 3; step += 1) await button(page, "Redo").click();
+    await expect.poll(async () => (await items(page))[0]?.points).toEqual(resized.points);
+  });
+
+  test("a locked drawing draws as it was and cannot be moved; delete selected and duplicate", async ({ page }) => {
+    await drawing(page).click();
+    await tool(page, "Rectangle");
+    await drag(page, [0.3, 0.3], [0.5, 0.5]);
+    await expect.poll(() => count(page)).toBe(1);
+    await button(page, "Lock selected").click();
+    await expect.poll(async () => (await items(page))[0]!.locked).toBe(true);
+    const before = await items(page);
+    await drag(page, [0.4, 0.4], [0.6, 0.6]); // the middle of the box
+    await settle(page);
+    expect(await items(page), "a locked drawing does not move").toEqual(before);
+    await expect(button(page, "Unlock selected")).toBeVisible();
+    await button(page, "Unlock selected").click();
+    await expect.poll(async () => (await items(page))[0]!.locked).toBeUndefined();
+
+    await button(page, "Duplicate selected").click();
+    await expect.poll(() => count(page)).toBe(2);
+    const [first, copy] = await items(page);
+    expect(copy!.id).not.toBe(first!.id);
+    expect(copy!.points, "the copy sits off its original").not.toEqual(first!.points);
+    expect(copy!.style).toEqual(first!.style);
+
+    await button(page, "Delete selected").click();
+    await expect.poll(() => count(page), "the copy was the selected one").toBe(1);
+    expect((await items(page))[0]!.id).toBe(first!.id);
+    await expect(button(page, "Delete selected")).toBeDisabled();
+    await click(page, [0.9, 0.9]); // empty chart deselects
+    await expect(page.getByRole("toolbar", { name: "Drawing style" })).toHaveCount(0);
+  });
+
+  test("the Objects list selects, hides, locks and deletes", async ({ page }) => {
+    await drawing(page).click();
+    await tool(page, "Rectangle");
+    await drag(page, [0.2, 0.2], [0.4, 0.4]);
+    await tool(page, "Horizontal line");
+    await click(page, [0.6, 0.7]);
+    await expect.poll(() => count(page)).toBe(2);
+    await button(page, "Objects").click();
+    const list = page.getByRole("dialog", { name: "Objects" });
+    await expect(list.getByRole("button", { name: "Select Horizontal line" })).toBeVisible();
+    await list.getByRole("button", { name: "Select Rectangle" }).click();
+    await expect(page.getByRole("toolbar", { name: "Drawing style" })).toBeVisible();
+    await list.getByRole("button", { name: "Hide Rectangle" }).click();
+    await expect.poll(async () => (await items(page)).find((item) => item.kind === "rect")?.hidden).toBe(true);
+    await expect(page.getByRole("toolbar", { name: "Drawing style" }), "a hidden drawing is not selected").toHaveCount(0);
+    await list.getByRole("button", { name: "Lock Horizontal line" }).click();
+    await expect.poll(async () => (await items(page)).find((item) => item.kind === "hline")?.locked).toBe(true);
+    await list.getByRole("button", { name: "Delete Horizontal line" }).click();
+    await expect.poll(() => count(page)).toBe(1);
+    await page.keyboard.press("Escape");
+    await expect(list).toHaveCount(0);
+    await expect(drawing(page), "the list took the key").toHaveAttribute("aria-pressed", "true");
+  });
+
+  test("Draw off keeps the drawings on screen and the chart pans and zooms; in Select mode a drag on empty chart pans too", async ({ page }) => {
+    await drawing(page).click();
+    await tool(page, "Rectangle");
+    await drag(page, [0.3, 0.3], [0.5, 0.5]);
+    await expect.poll(() => count(page)).toBe(1);
+    // Select mode, press on empty chart: no capture, the chart pans.
+    await click(page, [0.9, 0.9]);
+    const before = await fingerprint(page);
+    await drag(page, [0.7, 0.8], [0.55, 0.8]);
+    await settle(page);
+    expect(await fingerprint(page), "Select mode, empty chart: the drag panned").not.toBe(before);
+    expect(await count(page)).toBe(1);
+
+    await drawing(page).click();
+    await expect(page.getByRole("group", { name: "Drawing tools" })).toHaveCount(0);
+    await expect.poll(() => ink(page)).toBeGreaterThan(100);
+    const off = await fingerprint(page);
+    await drag(page, [0.6, 0.8], [0.4, 0.8]);
+    await settle(page);
+    expect(await fingerprint(page), "Draw off: the drag panned").not.toBe(off);
+    const box = await area(plot(page));
+    const zoomed = await fingerprint(page);
+    await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5);
+    await page.mouse.wheel(0, -400);
+    await settle(page);
+    expect(await fingerprint(page), "the wheel zooms").not.toBe(zoomed);
+    await expect.poll(() => ink(page)).toBeGreaterThan(100);
+  });
+
+  test("the tool column sits clear of the legend, the Latest button and the price axis", async ({ page }) => {
+    await drawing(page).click();
+    await drag(page, [0.7, 0.8], [0.4, 0.8]); // Select mode: a drag on empty chart pans, which brings up Latest
+    await settle(page);
+    const column = page.getByRole("group", { name: "Drawing tools" });
+    await expect(column).toBeVisible();
+    const columnBox = await area(column);
+    const chart = await area(page.locator(CHART));
+    const canvasBox = await area(plot(page));
+    const legend = await area(page.getByRole("button", { name: /EMA 9/ }).first());
+    expect(columnBox.y, "below the legend").toBeGreaterThanOrEqual(legend.y + legend.height);
+    expect(columnBox.x + columnBox.width, "left of the price axis (the last 80 px)").toBeLessThan(canvasBox.x + canvasBox.width - 80);
+    expect(columnBox.x).toBeGreaterThanOrEqual(chart.x);
+    const latest = page.getByRole("button", { name: "Latest", exact: true });
+    if (await latest.isVisible()) {
+      const at = await area(latest);
+      const apart = at.x >= columnBox.x + columnBox.width || at.x + at.width <= columnBox.x || at.y >= columnBox.y + columnBox.height || at.y + at.height <= columnBox.y;
+      expect(apart, "the column does not cover Latest").toBe(true);
+    }
+    // A flyout opens to the right of the column, inside the plot.
+    await button(page, "Lines").click();
+    const menu = await area(page.getByRole("menu", { name: "Lines tools" }));
+    expect(menu.x).toBeGreaterThanOrEqual(columnBox.x + columnBox.width);
+    expect(menu.x + menu.width).toBeLessThan(canvasBox.x + canvasBox.width - 80);
+    await page.screenshot({ path: test.info().outputPath("drawing-toolbar-flyout.png") });
   });
 
   test("a drawing prints no date or time: nothing in the chart's text changes and the store holds numbers only", async ({ page }) => {
     const readout = () => page.locator(CHART).innerText();
     const text = await readout();
     await drawing(page).click();
-    await tool(page, "Rectangle").click();
+    await tool(page, "Rectangle");
     await drag(page, [0.2, 0.3], [0.5, 0.6]);
     await expect.poll(() => count(page)).toBe(1);
     await settle(page);
@@ -240,7 +479,7 @@ test.describe("Practice replay chart: drawings", () => {
 
   test("the same lane in two tabs keeps both tabs' drawings, and each tab sees the other's", async ({ page, context }) => {
     await drawing(page).click();
-    await tool(page, "Rectangle").click();
+    await tool(page, "Rectangle");
     await drag(page, [0.2, 0.3], [0.4, 0.5]);
     await expect.poll(() => count(page)).toBe(1);
 
@@ -249,12 +488,12 @@ test.describe("Practice replay chart: drawings", () => {
     await expect(other.getByRole("heading", { name: "TSLA", level: 1 })).toBeVisible();
     await expect(showDrawings(other)).toBeEnabled(); // the second tab read the first one's drawing
     await drawing(other).click();
-    await tool(other, "Horizontal line").click();
+    await tool(other, "Horizontal line");
     await click(other, [0.5, 0.8]);
     await expect.poll(() => count(other)).toBe(2);
 
     // The first tab draws again without having been reloaded: its list is brought up to date, not written over the second tab's.
-    await tool(page, "Trend line").click();
+    await tool(page, "Trend line");
     await drag(page, [0.5, 0.3], [0.8, 0.4]);
     await expect.poll(() => count(page)).toBe(3);
     expect((await stored(page)).items.map((item: { kind: string }) => item.kind).sort()).toEqual(["hline", "rect", "trend"]);
@@ -263,8 +502,9 @@ test.describe("Practice replay chart: drawings", () => {
 
   test("a chart-type switch and new bars with the clock running keep the drawings on the chart, where they were anchored", async ({ page, context }) => {
     await drawing(page).click();
+    await tool(page, "Trend line");
     await drag(page, [0.2, 0.3], [0.5, 0.5]);
-    await tool(page, "Horizontal line").click();
+    await tool(page, "Horizontal line");
     await click(page, [0.4, 0.75]);
     await expect.poll(() => count(page)).toBe(2);
     await drawing(page).click();
@@ -304,14 +544,14 @@ test.describe("Practice replay chart: drawings", () => {
     await interval(page, "5m").click();
     await expect(page.locator("section[aria-label='TSLA 5m market chart']")).toBeVisible();
     await drawing(page).click();
-    await tool(page, "Rectangle").click();
+    await tool(page, "Rectangle");
     await drag(page, [0.3, 0.35], [0.7, 0.65]);
     await expect.poll(() => count(page)).toBe(1);
     await drawing(page).click(); // Draw off before the chart is switched
     const anchors = (await stored(page)).items;
     // A 15m bar starts on a quarter hour (09:30 ET, then every 15 minutes): both corners must be off those, or this step proves nothing.
-    expect(anchors[0].a.t % 900, "the first corner is no 15m bar time").not.toBe(0);
-    expect(anchors[0].b.t % 900, "the second corner is no 15m bar time").not.toBe(0);
+    expect(anchors[0].points[0].t % 900, "the first corner is no 15m bar time").not.toBe(0);
+    expect(anchors[0].points[1].t % 900, "the second corner is no 15m bar time").not.toBe(0);
 
     await interval(page, "15m").click();
     await expect(page.locator("section[aria-label='TSLA 15m market chart']")).toBeVisible();
