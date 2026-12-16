@@ -291,10 +291,14 @@ def split_frame(history: Any, store: Any, symbol: str, first_day: date, last_day
     payload = store.get(key)
     if payload is not None:
         return decode_daily(payload)
-    frame = history.split_daily(symbol, first_day, last_day)
-    stored, raw_bytes = encode_daily(frame)
-    store.put(key, stored, len(frame), raw_bytes)
-    return frame
+    with history.loading(symbol):  # one fetch of the name at a time (`History.loading`)
+        payload = store.get(key)
+        if payload is not None:
+            return decode_daily(payload)
+        frame = history.split_daily(symbol, first_day, last_day)
+        stored, raw_bytes = encode_daily(frame)
+        store.put(key, stored, len(frame), raw_bytes)
+        return frame
 
 
 def split_events(

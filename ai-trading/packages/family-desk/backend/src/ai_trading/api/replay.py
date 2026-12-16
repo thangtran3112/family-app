@@ -95,16 +95,21 @@ router = APIRouter(
 )
 
 
-def get_services(request: Request, sources: DataSources = Depends(get_data_sources)) -> Services:
-    """The process-wide replay services, built once from `DataSources` (the fixture's under the stub flag)."""
-    cached = getattr(request.app.state, "replay_services", None)
+def app_services(app: Any, sources: DataSources) -> Services:
+    """The process-wide replay services, built once from `DataSources` (the fixture's under the stub flag). The
+    requests and the warm-up loop (`replay/warm.py`) share them, so the warm-up fills the LRU the requests read."""
+    cached = getattr(app.state, "replay_services", None)
     if cached is None:
         stub = fixture.stub_enabled()
         source = fixture.fixture_sources(sources) if stub else sources
         # The day list's earnings flag asks the live calendar providers; the stub fixture has none to ask.
         cached = Services(history=History(source), tape=Tape(source), sources=None if stub else source)
-        request.app.state.replay_services = cached
+        app.state.replay_services = cached
     return cached
+
+
+def get_services(request: Request, sources: DataSources = Depends(get_data_sources)) -> Services:
+    return app_services(request.app, sources)
 
 
 def _problem(message: str, path: str, status: int = 422) -> HTTPException:
